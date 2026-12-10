@@ -5,13 +5,13 @@
 #include "video/vid.h"
 
 // GLOBAL: ALIEN 0x484840
-static const float x1[12] = {0.0f, 1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f, -1.0f};
+static const float kRailX1[12] = {0.0f, 1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f, -1.0f};
 // GLOBAL: ALIEN 0x484870
-static const float y1[12] = {-1.0f, 0.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, 1.0f};
+static const float kRailY1[12] = {-1.0f, 0.0f, -1.0f, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, 1.0f};
 // GLOBAL: ALIEN 0x4848d0
-static const float x2[12] = {0.0f, -1.0f, -1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, -1.0f, 1.0f, 1.0f};
+static const float kRailX2[12] = {0.0f, -1.0f, -1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, -1.0f, 1.0f, 1.0f};
 // GLOBAL: ALIEN 0x484900
-static const float y2[12] = {1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static const float kRailY2[12] = {1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
 // FUNCTION: ALIEN 0x44a140
 RAIL::RAIL(VID* p_vid, float p_x, float p_y, float p_z, ANGLE p_dir, SPRITE* p_parent)
@@ -99,24 +99,24 @@ decomp_intptr RAIL::Action(int p_action, decomp_intptr p_dir, decomp_intptr p_a,
 	unsigned int direction = m_vid->RealDirection(ANGLE(m_dir));
 
 	m_dot1 = RailMap.CreateDot(
-		m_x + m_vid->m_footprintWidth * x1[direction % 12] * 0.25f,
-		m_y + m_vid->m_footprintHeight * y1[direction % 12] * 0.25f,
+		m_x + m_vid->m_footprintWidth * kRailX1[direction % 12] * 0.25f,
+		m_y + m_vid->m_footprintHeight * kRailY1[direction % 12] * 0.25f,
 		m_z + altitude + z1[direction / 12]
 	);
 	m_dot2 = RailMap.CreateDot(
-		m_x + m_vid->m_footprintWidth * x2[direction % 12] * 0.25f,
-		m_y + m_vid->m_footprintHeight * y2[direction % 12] * 0.25f,
+		m_x + m_vid->m_footprintWidth * kRailX2[direction % 12] * 0.25f,
+		m_y + m_vid->m_footprintHeight * kRailY2[direction % 12] * 0.25f,
 		m_z + altitude + z2[direction / 12]
 	);
 
 	m_dot1->Link(
-		m_x + m_vid->m_footprintWidth * x1[direction % 12] * 0.75f,
-		m_y + m_vid->m_footprintHeight * y1[direction % 12] * 0.75f,
+		m_x + m_vid->m_footprintWidth * kRailX1[direction % 12] * 0.75f,
+		m_y + m_vid->m_footprintHeight * kRailY1[direction % 12] * 0.75f,
 		m_z + altitude + z1[direction / 12]
 	);
 	m_dot2->Link(
-		m_x + m_vid->m_footprintWidth * x2[direction % 12] * 0.75f,
-		m_y + m_vid->m_footprintHeight * y2[direction % 12] * 0.75f,
+		m_x + m_vid->m_footprintWidth * kRailX2[direction % 12] * 0.75f,
+		m_y + m_vid->m_footprintHeight * kRailY2[direction % 12] * 0.75f,
 		m_z + altitude + z2[direction / 12]
 	);
 	m_dot2->Link(m_dot1);
