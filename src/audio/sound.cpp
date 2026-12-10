@@ -1,6 +1,8 @@
 #include "audio/sound.h"
 
 #include "audio/music_ogg.h"
+#include "audio/music_mix.h"
+#include "audio/music_sample.h"
 #include "game/game_descriptor.h"
 #include "game/gametime.h"
 #include "platform/paths.h"
@@ -21,9 +23,7 @@ int SOUND::IsLooped(int p_sfx) const
 		return 0;
 	}
 
-
-	return GameDesc->m_sfxSchema == GAME_SFX_AS1 ? m_sfx[p_sfx].m_unk0x20 == 0 :
-		(m_sfx[p_sfx].m_property & 1) != 0;
+	return GameDesc->m_sfxSchema == GAME_SFX_AS1 ? m_sfx[p_sfx].m_unk0x20 == 0 : (m_sfx[p_sfx].m_property & 1) != 0;
 }
 
 // FUNCTION: ALIEN 0x41cba0
@@ -51,6 +51,53 @@ SOUND::~SOUND()
 	delete[] m_sfx;
 	m_sfx = 0;
 	m_noSfx = 0;
+}
+
+// FUNCTION: ALIEN 0x41cd30
+void SOUND::InitDS()
+{
+	if (!m_disabled) {
+		return;
+	}
+
+	if (Mixer_Open()) {
+		m_disabled = 2;
+		MYERROR::Error(::Error, "SOUND", 3, "audio device", 0);
+		MYERROR::Log(::Error, "!!!ERROR!!!SOUND: %s", SDL_GetError());
+		return;
+	}
+
+	m_disabled = 0;
+	for (int i = 0; i < m_noSfx; ++i) {
+		SFX* sfx = &m_sfx[i];
+		sfx->Load(sfx->m_names, sfx->m_unk0x20, this);
+	}
+}
+
+// FUNCTION: ALIEN 0x41cf70
+void SOUND::ReleaseDS()
+{
+	if (m_disabled) {
+		return;
+	}
+
+	for (int i = 0; i < 16; ++i) {
+		m_channel[i].Release();
+	}
+
+	if (m_sfx) {
+		for (int i = 0; i < m_noSfx; ++i) {
+			m_sfx[i].Release();
+		}
+	}
+
+	StopSpeech();
+	Mixer_Close();
+
+	for (int i = 0; i < 32; ++i) {
+		m_playing[i].Clear();
+	}
+	m_disabled = 1;
 }
 
 // FUNCTION: ALIEN 0x41d020
@@ -97,7 +144,8 @@ void SOUND::Tact()
 			m_music->SetVolume(vol + m_fade);
 			if (m_fadeMs > 0) {
 				unsigned int elapsed = RealCurrentTime - g_fadeStartTime;
-				m_fade = elapsed >= (unsigned int) m_fadeMs ? -3001 : -1 - (int) (3000 * elapsed / (unsigned int) m_fadeMs);
+				m_fade =
+					elapsed >= (unsigned int) m_fadeMs ? -3001 : -1 - (int) (3000 * elapsed / (unsigned int) m_fadeMs);
 			}
 			else {
 				m_fade += (int) (RealCurrentTime - g_fadeStartTime) / -2;
@@ -223,7 +271,7 @@ void SOUND::Tact()
 		--n;
 	} while (n);
 
-	Mixer_Pump(m_channel, 16, m_music);
+	Mixer_Pump(m_channel, 16, m_music, m_speech);
 }
 
 // FUNCTION: ALIEN 0x41dd80
@@ -332,10 +380,9 @@ int SOUND::PlayFile(STRING p_file, int p_loop)
 		if (!m_musicVolume) {
 			return 0;
 		}
-		// Match the OGG extension case-insensitively.
-		const char* dot = strrchr(p_file.m_str, '.');
-		if (dot && _stricmp(dot, ".ogg") == 0) {
-			m_music = new MUSIC_OGG(&p_file);
+		MIX_Audio* audio = MixerLoadMusicAudio(p_file.m_str);
+		if (audio) {
+			m_music = new MUSIC_MIX(p_file, audio);
 		}
 		else {
 			MYERROR::Error(::Error, "SOUND '%s'", 5, "music format is not supported", 0, p_file.m_str);
@@ -387,7 +434,6 @@ static FILE* OpenWavAsset(const char* p_name)
 	// global basename search.
 	const char* first = strpbrk(p_name, "/\\");
 	if (!first && !strchr(p_name, ':')) {
-
 
 		const std::string inWav = std::string("wav/") + p_name;
 		return Platform_FOpen(inWav.c_str(), "rb");
@@ -506,6 +552,11 @@ SOUND_SAMPLE* SOUND::CreateWavSample(STRING* p_name)
 		return 0;
 	}
 	delete[] raw;
+	if (!wavSize) {
+		MYERROR::Log(::Error, "!!!ERROR!!!SFX:'%s' has no sample data", p_name->m_str);
+		SDL_free(wav);
+		return 0;
+	}
 
 	if (spec.format != SDL_AUDIO_S16) {
 		SDL_AudioSpec dst = spec;

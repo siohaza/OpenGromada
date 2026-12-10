@@ -125,7 +125,7 @@ void PLAYER_ARCADE::Control(INPUT_AS* p_input)
 			0
 		);
 	}
-	if ((p_input->m_button & 0x700) || (p_input->m_button & 0x80)) {
+	if (p_input->m_button & 0x780) {
 		MAN* f = (MAN*) (SPRITE*) m_flagman;
 		if ((f->m_flag & 0x7c) == 4) {
 			f->SetCommandWithoutLink(0, 0);

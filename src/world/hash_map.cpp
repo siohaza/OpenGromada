@@ -160,7 +160,7 @@ int HASH_MAP::Delete(SPRITE* p_sprite)
 	if (p_sprite->m_vid->m_unk0x0c & 0xc) {
 		result |= 2 * m_list.Delete(p_sprite);
 	}
-	if (result && p_sprite != Mouse && p_sprite != Mouse->m_child) {
+	if (result && Mouse && p_sprite != Mouse && p_sprite != Mouse->m_child) {
 		VID* vid = p_sprite->m_vid;
 		MYERROR::Error(
 			::Error,

@@ -586,7 +586,7 @@ int STRING::Int() const
 		return atoi(m_str);
 	}
 
-	int value;
+	int value = 0;
 	sscanf(m_str, "%i", &value);
 	return value;
 }

@@ -5,8 +5,6 @@
 
 #include <memory>
 
-
-
 class VID_MESH : public VID {
 public:
 	VID_MESH();

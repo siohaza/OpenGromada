@@ -9,6 +9,8 @@
 #include "util/string.h"
 #include "video/vid_exdata.h"
 
+#include <unordered_set>
+#include <vector>
 #include <stdlib.h>
 #include <string.h>
 
@@ -71,6 +73,7 @@ VID::VID() : m_name(STRING::EMPTY), m_colorSub(0), m_colorAdd(0), m_fname(STRING
 	m_nLinkDots = 0;
 	m_dotCoords = 0;
 	m_dotFrameStarts = 0;
+	m_unk0x6c = 999999;
 	m_unk0x478 = 0;
 	m_canMove = 0;
 	m_prop = 0;
@@ -178,7 +181,7 @@ void VID::SetFileName(const char* p_name)
 // FUNCTION: ALIEN 0x413980
 unsigned int VID::ResetSprites()
 {
-	for (int i = 0; i < 20; ++i) {
+	for (int i = 0; i < 21; ++i) {
 		m_unk0x408[i] = -1;
 	}
 	int hp = m_defaultMaxHp;
@@ -200,10 +203,8 @@ unsigned int VID::ResetSprites()
 	m_entitiesNumber[2] = 0;
 	m_entitiesNumber[1] = 0;
 	m_entitiesNumber[0] = 0;
-	m_maxHp[3] = hp;
-	m_maxHp[2] = hp;
-	m_maxHp[1] = hp;
-	m_maxHp[0] = hp;
+	for (int& maxHp : m_maxHp)
+		maxHp = hp;
 	m_unk0x458 = 0;
 	m_unk0x47c = r;
 	return r;
@@ -252,7 +253,6 @@ void VID::SetChildAndLink()
 		} while (n);
 	}
 	else {
-
 
 		m_unk0x47c &= ~0xFu;
 		m_unk0x478 = 0;
@@ -349,7 +349,6 @@ int VID::GetBuildTime()
 VID* VID::SetPropHide(int p_hide)
 {
 	if (GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND) {
-
 
 		VID* vid = this;
 		do {

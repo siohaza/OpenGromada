@@ -1,6 +1,14 @@
 
 #include "game/map_steam.h"
 
+#include "game/game_descriptor.h"
+#include "game/gromada_scene.h"
+
+#include "platform/render.h"
+
+#include <SDL3/SDL.h>
+#include <cstdlib>
+
 #include "audio/sound.h"
 #include "game/building.h"
 #include "game/const.h"
@@ -48,6 +56,19 @@ int MAP_STEAM::Tact()
 {
 	if (m_logic.m_runtimeFault || StartTact() || m_logic.m_runtimeFault) {
 		return 1;
+	}
+	{
+		SDL_Event event;
+		while (SDL_PollEvent(&event)) {
+			Platform_RenderConvertEvent(&event);
+			ProcessEvent(event);
+		}
+		const unsigned int delta = CurrentTime - PrevCurrentTime;
+		m_input.ApplyGamepad(delta, true);
+	}
+	if (m_flag & 0x40) {
+		m_flag &= ~0x40;
+		Load(m_scriptName);
 	}
 	if (Const->m_debugMode) {
 
@@ -102,9 +123,12 @@ int MAP_STEAM::Tact()
 
 		PLANE_INTERNAL::RetailExactEmptyCheck(this);
 		m_menu.Control(&m_input);
+		if (GameDesc->m_id == GAME_GROMADA)
+			GromadaMapPrepareInput(*this);
 		ScriptRun(-1, 0, 0, 0);
 		if (m_logic.m_runtimeFault) {
-			if (draw) ((GRAPH_CORE*) Graph)->PostTact(1);
+			if (draw)
+				((GRAPH_CORE*) Graph)->PostTact(1);
 			return 1;
 		}
 		if (Flagman(m_curArmy) && !(Flagman(m_curArmy)->m_flag & 0x1800) && Const->m_unk0x50) {
@@ -197,10 +221,13 @@ int MAP_STEAM::Tact()
 		if (active) {
 			DrawSecondaryInfo();
 		}
+		if (GameDesc->m_id == GAME_GROMADA)
+			GromadaMapDrawOverlay(*this);
 		if (draw) {
 			((GRAPH_CORE*) Graph)->PostTact(1);
 		}
-		Sound->Tact();
+		if (Sound)
+			Sound->Tact();
 	}
 	return 0;
 }

@@ -5,8 +5,6 @@
 #include <memory>
 #include <string>
 
-
-
 class MoviePlayer {
 public:
 	MoviePlayer();

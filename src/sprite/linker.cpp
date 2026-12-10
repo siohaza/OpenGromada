@@ -14,8 +14,6 @@ LINKER::LINKER(VID* p_vid, float p_x, float p_y, float p_z, ANGLE p_dir, SPRITE*
 			const float scale = p_parent->UIDrawScale();
 			if (scale != 1.0f) {
 
-
-
 				m_dx /= scale;
 				m_dy = (m_dy - m_dz) / scale + m_dz;
 			}

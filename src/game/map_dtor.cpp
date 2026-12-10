@@ -1,5 +1,6 @@
 #include "audio/sound.h"
 #include "game/const.h"
+#include "game/game_descriptor.h"
 #include "game/map.h"
 #include "gfx/graph.h"
 #include "gfx/texture.h"
@@ -20,8 +21,10 @@ MAP::~MAP()
 {
 	DiscardScriptFiles();
 	ClearTerrainCamera();
-	for (int i = 0; i < 17; ++i) {
-		m_layers[i].DeleteAll();
+	{
+		for (int i = 0; i < 17; ++i) {
+			m_layers[i].DeleteAll();
+		}
 	}
 	if (Mouse) {
 		Mouse->ScalarDeletingDestructor(1);
@@ -54,11 +57,13 @@ MAP::~MAP()
 			}
 		}
 		m_noVid = 0;
-		MYERROR::Log(::Error,
-					 // STRING: ALIEN 0x4824ec
-					 "Vid    release %i %i",
-					 TextureMemoryInUse,
-					 VID::MemoryInUse);
+		MYERROR::Log(
+			::Error,
+			// STRING: ALIEN 0x4824ec
+			"Vid    release %i %i",
+			TextureMemoryInUse,
+			VID::MemoryInUse
+		);
 	}
 	if (Graph) {
 		delete Graph;

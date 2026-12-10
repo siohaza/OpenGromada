@@ -48,10 +48,6 @@ inline unsigned int ResolveShiftFlag(unsigned int p_flag, float p_viewWidth)
 inline int LegacyCoordinate(double p_value)
 {
 
-
-
-
-
 	if (!(p_value >= -0x1p63 && p_value < 0x1p63)) {
 		return 0;
 	}
@@ -60,7 +56,6 @@ inline int LegacyCoordinate(double p_value)
 
 inline int LegacyCoordinateDifference(int p_value, int p_center)
 {
-
 
 	return std::bit_cast<std::int32_t>((std::uint32_t) p_value - (std::uint32_t) p_center);
 }

@@ -7,9 +7,6 @@
 class ENGINE;
 class DEPO;
 
-
-
-
 class PLAYER_GAME final : public PLAYER {
 public:
 	PLAYER_GAME(int p_control, int p_army);

@@ -11,6 +11,7 @@ public:
 
 	void* Decode(const void* p_first) const;
 	void Insert(void* p_first, void* p_second);
+	void ForgetTarget(const SPRITE* p_sprite);
 	void Release();
 };
 

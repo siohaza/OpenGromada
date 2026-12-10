@@ -22,9 +22,8 @@ public:
 	LOGICSTACK(const STRING& p_value);
 	LOGICSTACK(const void* p_object);
 	LOGICSTACK& operator=(const LOGICSTACK& p_other);
-	void BinarOperator(int p_operation, const LOGICSTACK& p_other);
-	void Inc();
-	void Dec();
+	bool BinarOperator(int p_operation, const LOGICSTACK& p_other);
+	void AddInteger(int p_delta);
 	int Int();
 	decomp_intptr Value() const;
 	void AssignValue(const LOGICSTACK& p_source);

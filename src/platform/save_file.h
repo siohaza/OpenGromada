@@ -2,14 +2,8 @@
 
 #include <string>
 
-
-
 bool Platform_WriteSaveAtomic(const std::string& p_relative, const std::string& p_bytes);
 bool Platform_ArchiveSave(const std::string& p_relative);
-
-
-
-
 
 class Platform_StagedSave {
 public:

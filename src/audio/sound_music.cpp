@@ -1,5 +1,8 @@
 #include "audio/sound.h"
 
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <cstring>
 #include <stdio.h>
 
 // FUNCTION: ALIEN 0x41d050
@@ -48,4 +51,34 @@ int SOUND::StopMusic()
 	m_musicName = empty_str;
 	m_loop = 0;
 	return 0;
+}
+
+void SOUND::PlaySpeech(STRING p_file)
+{
+	if (!p_file.Length())
+		return;
+	StopSpeech();
+	if (m_disabled || !m_speechVolume)
+		return;
+
+	const char* ext = std::strrchr(p_file.m_str, '.');
+	auto* sample = ext && SDL_strcasecmp(ext, ".ogg") == 0 ? CreateOggSample(&p_file) : CreateWavSample(&p_file);
+	if (!sample)
+		return;
+	m_speech.SetSample(-1, sample);
+	m_speech.m_volume = (m_speechVolume - 100) * 32;
+	m_speech.m_unk0x08 = m_speech.m_running = 1;
+}
+
+void SOUND::StopSpeech()
+{
+	m_speech.Release();
+}
+
+void SOUND::VolumeSpeech(int p_volume)
+{
+	m_speechVolume = std::clamp(p_volume, 0, 100);
+	if (!m_speechVolume)
+		StopSpeech();
+	m_speech.m_volume = (m_speechVolume - 100) * 32;
 }

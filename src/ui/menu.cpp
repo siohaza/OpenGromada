@@ -4,11 +4,14 @@
 #include "game/game_descriptor.h"
 #include "game/input_as.h"
 #include "game/map.h"
+#include "game/map_format.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
 #include "platform/paths.h"
+#include "sprite/ex_sprite_data.h"
 #include "sprite/list_sprite.h"
 #include "sprite/sprite.h"
+#include "sprite/sprite_state.h"
 #include "ui/menu_path.h"
 #include "ui/ui_scaling.h"
 #include "util/myerror.h"
@@ -16,8 +19,11 @@
 #include "video/vid.h"
 
 #include <SDL3/SDL_stdinc.h>
+#include <algorithm>
+#include <cmath>
 #include <math.h>
 #include <string>
+#include <string_view>
 
 // GLOBAL: ALIEN 0x47a818
 double g_dbl47A818 = 0.001;
@@ -26,11 +32,11 @@ namespace
 {
 
 struct MENU_HEADER {
-	int m_version;
-	int m_width;
-	int m_height;
-	int m_originX;
-	int m_originY;
+	int m_version = 0;
+	int m_width = 0;
+	int m_height = 0;
+	int m_originX = 0;
+	int m_originY = 0;
 };
 
 struct MENU_LAYOUT {
@@ -71,8 +77,10 @@ static std::string ResolveMenuName(const STRING& p_name)
 	}
 
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
-	int preferred = MENU_PATH::PreferredGamebarWidth(graph ? (int) graph->m_width : 640,
-													 graph ? graph->m_uiScale * graph->m_uiPresentationScale : 1.0f);
+	int preferred = MENU_PATH::PreferredGamebarWidth(
+		graph ? (int) graph->m_width : 640,
+		graph ? graph->m_uiScale * graph->m_uiPresentationScale : 1.0f
+	);
 	if (preferred < minimumWidth) {
 		preferred = minimumWidth;
 	}
@@ -94,71 +102,80 @@ static std::string ResolveMenuName(const STRING& p_name)
 	return requestedWidth < minimumWidth ? MENU_PATH::CanonicalGamebar(p_name.m_str, minimumWidth) : requested;
 }
 
-static void ReadMenuHeader(RESOURCE* p_resource, MENU_HEADER* p_header)
+static bool ReadMenuHeader(RESOURCE& p_resource, MENU_HEADER& p_header)
 {
-	p_resource->Read(&p_header->m_version, 4);
-	p_resource->Read(&p_header->m_width, 4);
-	p_resource->Read(&p_header->m_height, 4);
-	p_resource->Read(&p_header->m_originX, 4);
-	p_resource->Read(&p_header->m_originY, 4);
+	if (p_resource.ReadWords(&p_header.m_version, sizeof(p_header.m_version)))
+		return false;
+	return !p_resource.ReadWords(&p_header.m_width, 4) && !p_resource.ReadWords(&p_header.m_height, 4) &&
+		   !p_resource.ReadWords(&p_header.m_originX, 4) && !p_resource.ReadWords(&p_header.m_originY, 4);
 }
 
 static MENU_LAYOUT ResolveMenuLayout(const std::string& p_name)
 {
 	int width = GameDesc->m_gamebarNumbersAreWidths ? MENU_PATH::GamebarVariantWidth(p_name.c_str()) : 0;
-	MENU_LAYOUT result = {width,
-						  MENU_PATH::GamebarVariantHeight(width),
-						  !width && GameDesc->m_menuScriptWidth > 0 && GameDesc->m_menuScriptHeight > 0};
+	MENU_LAYOUT result = {
+		width,
+		MENU_PATH::GamebarVariantHeight(width),
+		!width && GameDesc->m_menuScriptWidth > 0 && GameDesc->m_menuScriptHeight > 0
+	};
 	return result;
 }
 
-static UI_SCALING::MENU_POINT MenuPoint(float p_x,
-										float p_y,
-										float p_z,
-										int p_nvid,
-										const MENU_HEADER& p_header,
-										const MENU_LAYOUT& p_layout)
+static UI_SCALING::MENU_POINT MenuPoint(
+	float p_x,
+	float p_y,
+	float p_z,
+	int p_nvid,
+	const MENU_HEADER& p_header,
+	const MENU_LAYOUT& p_layout
+)
 {
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
 	float drawScale = (float) graph->m_uiScale * graph->m_uiPresentationScale;
 	if (p_layout.m_gamebarWidth) {
-		return UI_SCALING::TransformGamebarPoint(p_x,
-												 p_y,
-												 p_z,
-												 p_header.m_originX,
-												 p_header.m_originY,
-												 p_header.m_width,
-												 p_header.m_height,
-												 (float) p_layout.m_gamebarWidth,
-												 (float) p_layout.m_gamebarHeight,
-												 graph->m_width,
-												 graph->m_height,
-												 drawScale,
-												 p_nvid,
-												 GameDesc->m_hudLayout == GAME_HUD_THESEUS);
+		return UI_SCALING::TransformGamebarPoint(
+			p_x,
+			p_y,
+			p_z,
+			p_header.m_originX,
+			p_header.m_originY,
+			p_header.m_width,
+			p_header.m_height,
+			(float) p_layout.m_gamebarWidth,
+			(float) p_layout.m_gamebarHeight,
+			graph->m_width,
+			graph->m_height,
+			drawScale,
+			p_nvid,
+			GameDesc->m_hudLayout == GAME_HUD_THESEUS
+		);
 	}
-	return UI_SCALING::TransformCenteredMenuPoint(p_x,
-												  p_y,
-												  p_z,
-												  p_header.m_originX,
-												  p_header.m_originY,
-												  p_header.m_width,
-												  p_header.m_height,
-												  graph->m_width,
-												  graph->m_height,
-												  drawScale);
+	return UI_SCALING::TransformCenteredMenuPoint(
+		p_x,
+		p_y,
+		p_z,
+		p_header.m_originX,
+		p_header.m_originY,
+		p_header.m_width,
+		p_header.m_height,
+		graph->m_width,
+		graph->m_height,
+		drawScale
+	);
 }
 
 static void PlaceLoadedMenuSprite(SPRITE* p_sprite, const MENU_HEADER& p_header, const MENU_LAYOUT& p_layout)
 {
 	float shiftX = Map->m_shiftX;
 	float shiftY = Map->m_shiftY;
-	UI_SCALING::MENU_POINT point = MenuPoint(p_sprite->X() - shiftX,
-											 p_sprite->Y() - shiftY,
-											 p_sprite->Z(),
-											 p_sprite->m_vid->m_idx,
-											 p_header,
-											 p_layout);
+	UI_SCALING::MENU_POINT point = MenuPoint(
+		p_sprite->X() - shiftX,
+		p_sprite->Y() - shiftY,
+		p_sprite->Z(),
+		p_sprite->m_vid->m_idx,
+		p_header,
+		p_layout
+	);
 	p_sprite->ChangeCoor(point.m_x + shiftX, point.m_y + shiftY, point.m_z);
 	if (p_layout.m_scriptCanvas) {
 		p_sprite->SetMenuScriptLayout(((GRAPH_CORE*) Graph)->m_uiScale);
@@ -194,66 +211,36 @@ static void AlignGamebarBackingWithInventory(MENU* p_menu, int p_firstLoaded, co
 	}
 
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
-	int gap = UI_SCALING::GamebarInventoryOffset(graph->m_width,
-												 graph->m_height,
-												 backing->UIDrawScale(),
-												 backing->m_vid->m_unk0x2f6);
+	int gap = UI_SCALING::GamebarInventoryOffset(
+		graph->m_width,
+		graph->m_height,
+		backing->UIDrawScale(),
+		backing->m_vid->m_unk0x2f6
+	);
 	if (gap > 0) {
 		backing->SetUIHorizontalGap(gap);
 	}
 }
 
-static bool ReadMenuSpriteIdentity(RESOURCE* p_resource,
-								   int p_version,
-								   bool p_flatRecords,
-								   int* p_nvid,
-								   float* p_x,
-								   float* p_y,
-								   float* p_z)
-{
-	int pointerToken;
-	p_resource->Read(&pointerToken, 4);
-	if (pointerToken == -1) {
-		return false;
-	}
-	p_resource->Read(p_nvid, 4);
-	if (p_version > 9) {
-		p_resource->Read(p_x, 4);
-		p_resource->Read(p_y, 4);
-		p_resource->Read(p_z, 4);
-	}
-	else {
-		int coordinate;
-		p_resource->Read(&coordinate, 4);
-		*p_x = (float) coordinate;
-		p_resource->Read(&coordinate, 4);
-		*p_y = (float) coordinate;
-		p_resource->Read(&coordinate, 4);
-		*p_z = (float) coordinate;
-	}
-	if (p_flatRecords) {
-		int ignored;
-		p_resource->Read(&ignored, 4); // direction
-		p_resource->Read(&ignored, 4); // army
-	}
-	return true;
-}
-
-static void DeleteMatchingMenuSprites(MENU* p_menu,
-									  int p_nvid,
-									  float p_x,
-									  float p_y,
-									  float p_z,
-									  const MENU_HEADER& p_header,
-									  const MENU_LAYOUT& p_layout)
+static void DeleteMatchingMenuSprites(
+	MENU* p_menu,
+	int p_nvid,
+	float p_x,
+	float p_y,
+	float p_z,
+	const MENU_HEADER& p_header,
+	const MENU_LAYOUT& p_layout
+)
 {
 	UI_SCALING::MENU_POINT point = MenuPoint(p_x, p_y, p_z, p_nvid, p_header, p_layout);
 	float worldX = point.m_x + Map->m_shiftX;
 	float worldY = point.m_y + Map->m_shiftY;
 	for (int i = 0; i < p_menu->m_n; ++i) {
 		SPRITE* sprite = (SPRITE*) p_menu->m_data[i];
-		if (sprite->m_vid->m_idx == p_nvid && fabs(sprite->X() - worldX) < g_dbl47A818 &&
-			fabs(sprite->Y() - worldY) < g_dbl47A818 && fabs(sprite->Z() - point.m_z) < g_dbl47A818) {
+		if (sprite->m_vid->m_idx != p_nvid)
+			continue;
+		if (fabs(sprite->X() - worldX) < g_dbl47A818 && fabs(sprite->Y() - worldY) < g_dbl47A818 &&
+			fabs(sprite->Z() - point.m_z) < g_dbl47A818) {
 			p_menu->DeleteSpriteNumber(i);
 			--i;
 		}
@@ -283,6 +270,18 @@ void MENU::DeleteAll()
 	ClearScriptCanvas();
 }
 
+void MENU::ForgetFrame(SPRITE* p_frame)
+{
+	if (m_underCursor == p_frame)
+		m_underCursor = nullptr;
+	for (int i = m_n - 1; i >= 0; --i) {
+		if (m_data[i] == p_frame) {
+			DeleteNumber(i);
+			--p_frame->m_noRef;
+		}
+	}
+}
+
 bool MENU::HasScriptCanvas() const
 {
 	return !m_scriptCanvasMenus.empty() && GameDesc->m_menuScriptWidth > 0 && GameDesc->m_menuScriptHeight > 0;
@@ -300,23 +299,25 @@ int MENU::ScriptCanvasHeight() const
 float MENU::ScriptScreenX(float p_frameX) const
 {
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
-	return HasScriptCanvas() && graph
-			   ? UI_SCALING::UntransformCanvasAxis(p_frameX,
-												   graph->m_width,
-												   GameDesc->m_menuScriptWidth,
-												   graph->m_uiScale * graph->m_uiPresentationScale)
-			   : p_frameX;
+	return HasScriptCanvas() && graph ? UI_SCALING::UntransformCanvasAxis(
+											p_frameX,
+											graph->m_width,
+											GameDesc->m_menuScriptWidth,
+											graph->m_uiScale * graph->m_uiPresentationScale
+										)
+									  : p_frameX;
 }
 
 float MENU::ScriptScreenY(float p_frameY) const
 {
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
-	return HasScriptCanvas() && graph
-			   ? UI_SCALING::UntransformCanvasAxis(p_frameY,
-												   graph->m_height,
-												   GameDesc->m_menuScriptHeight,
-												   graph->m_uiScale * graph->m_uiPresentationScale)
-			   : p_frameY;
+	return HasScriptCanvas() && graph ? UI_SCALING::UntransformCanvasAxis(
+											p_frameY,
+											graph->m_height,
+											GameDesc->m_menuScriptHeight,
+											graph->m_uiScale * graph->m_uiPresentationScale
+										)
+									  : p_frameY;
 }
 
 // FUNCTION: ALIEN 0x43e140
@@ -382,29 +383,34 @@ int MENU::Control(INPUT_AS* p_input)
 // FUNCTION: ALIEN 0x43e2b0
 int MENU::Load(const STRING& p_name, int p_opt)
 {
-	RESOURCE resource;
 	std::string resolvedName = ResolveMenuName(p_name);
+	RESOURCE resource;
 	STRING actualName(resolvedName.c_str());
 	if (resource.OpenForRead(actualName, 0x554e454d)) {
-		MYERROR::Error(::Error,
-					   // STRING: ALIEN 0x48436c
-					   "MENU",
-					   7,
-					   p_name.m_str,
-					   0);
+		MYERROR::Error(
+			::Error,
+			// STRING: ALIEN 0x48436c
+			"MENU",
+			7,
+			p_name.m_str,
+			0
+		);
 		return 1;
 	}
 	if (resource.GoBegin(0x44414548)) {
-		MYERROR::Error(::Error,
-					   "MENU",
-					   11,
-					   // STRING: ALIEN 0x48435c
-					   "'HEAD'in menu",
-					   0);
+		MYERROR::Error(
+			::Error,
+			"MENU",
+			11,
+			// STRING: ALIEN 0x48435c
+			"'HEAD'in menu",
+			0
+		);
 		return 1;
 	}
 	MENU_HEADER header;
-	ReadMenuHeader(&resource, &header);
+	if (!ReadMenuHeader(resource, header))
+		return 1;
 	if (GameData_IsSteam() && !(p_opt & 2) && Map) {
 		// no need for rescale in steam version
 		Map->EnterFullscreenMenuFrame();
@@ -427,9 +433,8 @@ int MENU::Load(const STRING& p_name, int p_opt)
 					sprite->SetMenuScriptLayout(((GRAPH_CORE*) Graph)->m_uiScale);
 				}
 				else {
-					sprite->SetUIScriptLayout(((GRAPH_CORE*) Graph)->m_uiScale,
-											  sprite->UIAnchorX(),
-											  sprite->UIAnchorY());
+					sprite
+						->SetUIScriptLayout(((GRAPH_CORE*) Graph)->m_uiScale, sprite->UIAnchorX(), sprite->UIAnchorY());
 				}
 			}
 			resource.GoNextSub(0x20525053);
@@ -446,12 +451,14 @@ int MENU::Load(const STRING& p_name, int p_opt)
 		}
 	}
 	else {
-		MYERROR::Error(::Error,
-					   "MENU",
-					   11,
-					   // STRING: ALIEN 0x484340
-					   "'SPR ' or 'SPRI' in menu",
-					   0);
+		MYERROR::Error(
+			::Error,
+			"MENU",
+			11,
+			// STRING: ALIEN 0x484340
+			"'SPR ' or 'SPRI' in menu",
+			0
+		);
 		return 1;
 	}
 	AlignGamebarBackingWithInventory(this, firstLoaded, layout);
@@ -480,7 +487,8 @@ int MENU::DeleteFromFile(const STRING& p_name)
 		return 1;
 	}
 	MENU_HEADER header;
-	ReadMenuHeader(&resource, &header);
+	if (!ReadMenuHeader(resource, header))
+		return 1;
 	MENU_LAYOUT layout = ResolveMenuLayout(resolvedName);
 	bool flatRecords = false;
 	if (resource.GoNext(0x20525053)) {
@@ -491,18 +499,11 @@ int MENU::DeleteFromFile(const STRING& p_name)
 		flatRecords = true;
 	}
 
-	for (;;) {
-		int nvid;
-		float x;
-		float y;
-		float z;
-		if (!ReadMenuSpriteIdentity(&resource, header.m_version, flatRecords, &nvid, &x, &y, &z)) {
+	MAP_SPRITE_RECORD sprite;
+	while (sprite.Read(resource, header.m_version) && sprite.token != -1) {
+		DeleteMatchingMenuSprites(this, sprite.vidIndex, sprite.x, sprite.y, sprite.z, header, layout);
+		if (!flatRecords && resource.GoNextSub(0x20525053))
 			break;
-		}
-		DeleteMatchingMenuSprites(this, nvid, x, y, z, header, layout);
-		if (!flatRecords) {
-			resource.GoNextSub(0x20525053);
-		}
 	}
 	if (!resource.Good()) {
 		return 1;
@@ -538,4 +539,17 @@ unsigned int MENU::NDirUnderCursor() const
 		return underCursor->m_vid->RealDirection(ANGLE(underCursor->m_dir));
 	}
 	return 0;
+}
+
+SPRITE* MENU::FindNamedSprite(const STRING& p_name, int p_vid) const
+{
+	for (int i = 0; i < m_n; ++i) {
+		SPRITE* sprite = m_data[i];
+		if (!sprite || (p_vid >= 0 && sprite->m_vid->m_idx != p_vid))
+			continue;
+		const std::string_view name = sprite->m_exData ? sprite->m_exData->m_spriteName.m_str : "";
+		if (name == p_name.m_str)
+			return sprite;
+	}
+	return nullptr;
 }

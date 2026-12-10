@@ -38,9 +38,9 @@ public:
 	int m_musicVolume;         // 0x408
 	int m_fade;                // 0x40c
 	int m_fadeMs = 0;
-	int m_loop;                // 0x410
-	MUSIC* m_music;            // 0x414
-	STRING m_musicName;        // 0x418
+	int m_loop;         // 0x410
+	MUSIC* m_music;     // 0x414
+	STRING m_musicName; // 0x418
 
 	bool ValidateSFX(int p_sfx) const
 	{
@@ -89,11 +89,19 @@ public:
 	int PauseSFX();
 	int ResumeSFX();
 
+	void PlaySpeech(STRING p_file);
+	void StopSpeech();
+	void VolumeSpeech(int p_volume);
+
 	void Tact();
 	int Disable();
 	int Pause();
 	int Resume();
 	int VolumeSound(int p_volume);
+
+private:
+	SFXBUFFER m_speech;
+	int m_speechVolume = 100;
 };
 
 extern SOUND* Sound;

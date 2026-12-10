@@ -14,7 +14,7 @@
 #include "game/terrain_camera.h"
 #include "game/train_info.h"
 #include "game/viewport_math.h"
-#include "game/zs1_commands.h"
+#include "game/revisions/zombie_shooter/script_commands.h"
 #include "gfx/gamma.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
@@ -22,6 +22,7 @@
 #include "gfx/picture_makevid.h"
 #include "logic/script_commands.h"
 #include "platform/gamepad.h"
+#include "platform/keycodes.h"
 #include "platform/paths.h"
 #include "platform/portable_config.h"
 #include "platform/render.h"
@@ -30,6 +31,7 @@
 #include "platform/timing.h"
 #include "sprite/ex_sprite_data.h"
 #include "sprite/r_map.h"
+#include "sprite/stext.h"
 #include "ui/mouse.h"
 #include "util/crc32.h"
 #include "util/game_random.h"
@@ -49,9 +51,13 @@
 #include "world/hash_map.h"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <cctype>
+#include <ctime>
 #include <climits>
 #include <filesystem>
 #include <float.h>
+#include <iterator>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +65,8 @@
 #include <string>
 
 FILE* FOpen(char** p_name, const char* p_mode);
+
+static constexpr char playerDamageCoefficientKey[] = "scrambled.DamageToPlayerCoeff";
 
 // Script file handles are one-based indices.
 enum {
@@ -73,10 +81,12 @@ struct SCRIPT_FILE {
 };
 static SCRIPT_FILE s_scriptFiles[SCRIPT_FILE_MAX];
 
-static int ScriptFileOpen(FILE* p_file,
-						  const std::string& p_target = {},
-						  bool p_nativeText = false,
-						  bool p_dirty = false)
+static int ScriptFileOpen(
+	FILE* p_file,
+	const std::string& p_target = {},
+	bool p_nativeText = false,
+	bool p_dirty = false
+)
 {
 	if (!p_file) {
 		return 0;
@@ -326,6 +336,8 @@ VID* MAP::Vid(int p_idx) const
 // FUNCTION: ALIEN 0x40bc20
 void MAP::SetShiftCoor(float p_x, float p_y, int p_flag)
 {
+	if (!Graph)
+		return;
 	float w = Graph->m_width;
 	float x = p_x - w * 0.5f;
 	float h = Graph->m_height;
@@ -377,7 +389,8 @@ void MAP::SetShiftCoor(float p_x, float p_y, int p_flag)
 					++i;
 				} while (i < menu->m_n);
 			}
-			Mouse->ChangeCoor(Mouse->X() + dx, Mouse->Y() + dy, Mouse->Z());
+			if (Mouse)
+				Mouse->ChangeCoor(Mouse->X() + dx, Mouse->Y() + dy, Mouse->Z());
 			m_input.m_worldX = m_input.m_worldX + dx;
 			m_input.m_worldY = m_input.m_worldY + dy;
 		}
@@ -393,6 +406,12 @@ static float g_shiftSpeedY;
 // FUNCTION: ALIEN 0x40bed0
 void MAP::ControlShiftCoor()
 {
+	if (!Graph)
+		return;
+	if (!Const) {
+		SetShiftCoor(Graph->m_width * 0.5f + m_shiftX, Graph->m_height * 0.5f + m_shiftY, 0);
+		return;
+	}
 
 	if (m_shiftFlag & 0x21) {
 		if (m_input.m_x <= 5.0f && (m_shiftFlag & 1)) {
@@ -457,13 +476,15 @@ void MAP::ControlShiftCoor()
 		g_shiftSpeedY = (man->m_y - man->m_z - Map->m_shiftY - 0.5f * Graph->m_height) * 0.001f;
 	}
 	else if (Flagman(m_curArmy) && (m_shiftFlag & 8) && g_shiftSpeedX == 0.0f && g_shiftSpeedY == 0.0f) {
-		float cx = VIEWPORT_MATH::ClampDirectionalAimAxis(m_input.m_x, Graph->m_width, 640.0f);
-		float cy = VIEWPORT_MATH::ClampDirectionalAimAxis(m_input.m_y, Graph->m_height, 480.0f);
+		const float cx = VIEWPORT_MATH::ClampDirectionalAimAxis(m_input.m_x, Graph->m_width, 640.0f);
+		const float cy = VIEWPORT_MATH::ClampDirectionalAimAxis(m_input.m_y, Graph->m_height, 480.0f);
+		const float centerX = 0.5f * Graph->m_width;
+		const float centerY = 0.5f * Graph->m_height;
 		float midX = (Flagman(m_curArmy)->m_x - Map->m_shiftX + cx) * 0.5f;
 		MAN* man = Flagman(m_curArmy);
 		float midY = (man->m_y - man->m_z - Map->m_shiftY + cy) * 0.5f;
-		g_shiftSpeedX = (0.5f * Graph->m_width - midX) * -0.004f;
-		g_shiftSpeedY = (0.5f * Graph->m_height - midY) * -0.004f;
+		g_shiftSpeedX = (midX - centerX) * 0.004f;
+		g_shiftSpeedY = (midY - centerY) * 0.004f;
 	}
 	else if (Flagman(m_curArmy) && (m_shiftFlag & 0x10) && g_shiftSpeedX == 0.0f && g_shiftSpeedY == 0.0f) {
 		MAN* a = Flagman(m_curArmy);
@@ -472,9 +493,11 @@ void MAP::ControlShiftCoor()
 		return;
 	}
 
-	SetShiftCoor((int) (g_shiftSpeedX * (float) (CurrentTime - PrevCurrentTime)) + 0.5f * Graph->m_width + m_shiftX,
-				 (int) (g_shiftSpeedY * (float) (CurrentTime - PrevCurrentTime)) + 0.5f * Graph->m_height + m_shiftY,
-				 0);
+	SetShiftCoor(
+		(int) (g_shiftSpeedX * (float) (CurrentTime - PrevCurrentTime)) + 0.5f * Graph->m_width + m_shiftX,
+		(int) (g_shiftSpeedY * (float) (CurrentTime - PrevCurrentTime)) + 0.5f * Graph->m_height + m_shiftY,
+		0
+	);
 }
 
 // FUNCTION: ALIEN 0x40e600
@@ -486,7 +509,8 @@ void MAP::SetFlagman(int p_army, SPRITE* p_sprite) const
 // FUNCTION: ALIEN 0x40e620
 MAN* MAP::Flagman(int p_idx) const
 {
-	return (MAN*) (SPRITE*) m_player[p_idx & 3]->m_flagman;
+	PLAYER* player = m_player[p_idx & 3];
+	return player ? (MAN*) (SPRITE*) player->m_flagman : nullptr;
 }
 
 void MAP::GetAudioListener(float* p_x, float* p_y) const
@@ -632,7 +656,7 @@ int MAP::StartTact()
 		Platform_RenderConvertEvent(&event);
 		ProcessEvent(event);
 	}
-	m_input.ApplyGamepad(delta);
+	m_input.ApplyGamepad(delta, true);
 
 	{
 		static const char* schedule = 0;
@@ -750,13 +774,15 @@ void MAP::InsertSpriteToLayer(SPRITE* p_sprite)
 		return;
 	}
 	if (refs < 0) {
-		MYERROR::Error(::Error,
-					   "SPRITE %i",
-					   4,
-					   // STRING: ALIEN 0x48290c
-					   "noRef at Release",
-					   refs,
-					   p_sprite->m_vid ? p_sprite->m_vid->m_idx : -1);
+		MYERROR::Error(
+			::Error,
+			"SPRITE %i",
+			4,
+			// STRING: ALIEN 0x48290c
+			"noRef at Release",
+			refs,
+			p_sprite->m_vid ? p_sprite->m_vid->m_idx : -1
+		);
 		return;
 	}
 	if (p_sprite) {
@@ -811,13 +837,15 @@ SPRITE* MAP::GetSprite(int p_type, float p_x, float p_y, SPRITE* p_prev)
 				continue;
 			}
 			VID* vid = candidate->m_vid;
-			if (!UI_SCALING::HitTestCentered(candidate->m_x,
-											 candidate->m_y,
-											 vid->m_unk0x384,
-											 vid->m_unk0x388,
-											 candidate->UIDrawScale(),
-											 p_x,
-											 p_y)) {
+			if (!UI_SCALING::HitTestCentered(
+					candidate->m_x,
+					candidate->m_y,
+					vid->m_unk0x384,
+					vid->m_unk0x388,
+					candidate->UIDrawScale(),
+					p_x,
+					p_y
+				)) {
 				continue;
 			}
 			float distance = SPRITE::NearDistanceTo(p_x - candidate->m_x, p_y - candidate->m_y);
@@ -834,13 +862,15 @@ SPRITE* MAP::GetSprite(int p_type, float p_x, float p_y, SPRITE* p_prev)
 		return 0;
 	}
 	VID* vid = result->m_vid;
-	return UI_SCALING::HitTestCentered(result->m_x,
-									   result->m_y,
-									   vid->m_unk0x384,
-									   vid->m_unk0x388,
-									   result->UIDrawScale(),
-									   p_x,
-									   p_y)
+	return UI_SCALING::HitTestCentered(
+			   result->m_x,
+			   result->m_y,
+			   vid->m_unk0x384,
+			   vid->m_unk0x388,
+			   result->UIDrawScale(),
+			   p_x,
+			   p_y
+		   )
 			   ? result
 			   : 0;
 }
@@ -942,10 +972,12 @@ SPRITE* MAP::GetSpriteScr(int p_type, float p_scrX, float p_scrY)
 	result = 0;
 
 	if (p_type & 0x8000) { // GETSPRITE_HASH
-		for (SPRITE* sprite = Hash->FirstInBox(p_scrX - 300.0f,
-											   p_scrY - 300.0f,
-											   p_scrX + 300.0f,
-											   GetGroundZ_ff(p_scrX, p_scrY) + p_scrY + 300.0f);
+		for (SPRITE* sprite = Hash->FirstInBox(
+				 p_scrX - 300.0f,
+				 p_scrY - 300.0f,
+				 p_scrX + 300.0f,
+				 GetGroundZ_ff(p_scrX, p_scrY) + p_scrY + 300.0f
+			 );
 			 sprite;
 			 sprite = Hash->NextInBox()) {
 			if (!sprite->m_parent && (type & sprite->m_vid->m_unk0x0c) &&
@@ -975,8 +1007,9 @@ SPRITE* MAP::GetSpriteScr(int p_type, float p_scrX, float p_scrY)
 		return result;
 	}
 
-	if (IsVidQueryFor(p_type) && ((int) GetVid(VidFromQueryFor(p_type))->m_sprClass == 10 ||
-								  (Game_IsZS1() && (int) GetVid(VidFromQueryFor(p_type))->m_sprClass == 19))) {
+	if (IsVidQueryFor(p_type) &&
+		((int) GetVid(VidFromQueryFor(p_type))->m_sprClass == 10 ||
+		 (GameDesc->m_indexedSpriteQueries && (int) GetVid(VidFromQueryFor(p_type))->m_sprClass == 19))) {
 		for (SPRITE* sprite = LastMenuSprite(m_menu, &iter); sprite; sprite = NextMenuSprite(m_menu, &iter)) {
 			if (!sprite->m_parent && (type & sprite->m_vid->m_unk0x0c) &&
 				((0x10000u << ((sprite->m_flag >> 11) & 3)) & army) && IsSpriteCorrectForGetSprite(sprite, p_type) &&
@@ -1228,7 +1261,7 @@ float MAP::GetGroundZScr(float p_x, float p_y)
 }
 
 // FUNCTION: ALIEN 0x411510
-void MAP::LoadVid(RESOURCE* p_res)
+void MAP::LoadVid(RESOURCE* p_res, std::span<const int> p_required)
 {
 	int idx = 0;
 	const int hadVids = m_noVid != 0;
@@ -1237,76 +1270,114 @@ void MAP::LoadVid(RESOURCE* p_res)
 		LoadWeapon(p_res);
 		int noWeapon = m_noWeapon;
 		if (noWeapon) {
-			MYERROR::Log(::Error,
-						 // STRING: ALIEN 0x4829c0
-						 "LoadWeapon::No=%-5i             sizeof(WEAPON)=%-4i",
-						 noWeapon,
-						 GameDesc->m_weapRecordBytes);
+			MYERROR::Log(
+				::Error,
+				// STRING: ALIEN 0x4829c0
+				"LoadWeapon::No=%-5i             sizeof(WEAPON)=%-4i",
+				noWeapon,
+				GameDesc->m_weapRecordBytes
+			);
 		}
 	}
-	if (p_res->GoBegin(0x204a424f)) {
+	bool loadingRequired = !p_required.empty();
+	for (;;) {
+		if (p_res->GoBegin(0x204a424f)) {
 
-		if (!hadVids && ::Error) {
-			MYERROR::Error(::Error,
-						   // STRING: ALIEN 0x4824d8
-						   "MAP",
-						   11,
-						   // STRING: ALIEN 0x4829b4
-						   "load 'VID'",
-						   0);
+			if (loadingRequired)
+				p_res->Fail("missing OBJ section for RequiredVids");
+			if (!hadVids && ::Error) {
+				MYERROR::Error(
+					::Error,
+					// STRING: ALIEN 0x4824d8
+					"MAP",
+					11,
+					// STRING: ALIEN 0x4829b4
+					"load 'VID'",
+					0
+				);
+			}
+			return;
 		}
-		return;
-	}
-	do {
-		idx = -1;
-		int readError = p_res->ReadWords(&idx, sizeof(idx));
-		if (readError || !ValidVidIndex(idx)) {
-			if (::Error) {
-				MYERROR::Error(::Error,
-							   "MAP",
-							   4,
-							   // STRING: ALIEN 0x4829a4
-							   "nvid > MAX_VID",
-							   idx);
-			}
-			continue;
-		}
-		VID* old = m_vids[idx];
-		if (old) {
-			old->ScalarDeletingDestructor(1);
-			m_vids[idx] = 0;
-			if (::Error) {
-				MYERROR::Error(::Error,
-							   "MAP",
-							   5,
-							   // STRING: ALIEN 0x48298c
-							   "this VID already loaded",
-							   idx);
-			}
-		}
-		m_vids[idx] = CreateVid(p_res, idx);
-		if (m_vids[idx]) {
-			if (idx >= m_noVid) {
-				m_noVid = idx + 1;
-			}
-			if (hadVids) {
-				m_vids[idx]->m_pixelFlag16 |= 0x200;
-			}
-			VID* vid = m_vids[idx];
-			int weapon = vid->m_weaponIdx;
-			if (weapon >= 0 && weapon < m_noWeapon) {
-				vid->m_exData = (VID_EXDATA*) m_weapon + weapon;
+		do {
+			idx = -1;
+			int readError;
+			if (GameDesc->m_vidIndexBytes == 2) {
+				short shortIndex = -1;
+				readError = p_res->ReadWords(&shortIndex, sizeof(shortIndex), 2);
+				idx = shortIndex;
 			}
 			else {
-				vid->Error(10,
-						   // STRING: ALIEN 0x482978
-						   "nWeapon > noWeapon",
-						   vid->m_weaponIdx);
-				m_vids[idx]->m_exData = (VID_EXDATA*) m_weapon;
+				readError = p_res->ReadWords(&idx, sizeof(idx));
 			}
-			Graph->DrawLoadBar(m_vids[0]);
+			if (readError || !ValidVidIndex(idx)) {
+				if (::Error) {
+					MYERROR::Error(
+						::Error,
+						"MAP",
+						4,
+						// STRING: ALIEN 0x4829a4
+						"nvid > MAX_VID",
+						idx
+					);
+				}
+				continue;
+			}
+			const bool required = std::find(p_required.begin(), p_required.end(), idx) != p_required.end();
+			if (required != loadingRequired)
+				continue;
+			VID* old = m_vids[idx];
+			if (old) {
+				old->ScalarDeletingDestructor(1);
+				m_vids[idx] = 0;
+				if (::Error) {
+					MYERROR::Error(
+						::Error,
+						"MAP",
+						5,
+						// STRING: ALIEN 0x48298c
+						"this VID already loaded",
+						idx
+					);
+				}
+			}
+			m_vids[idx] = CreateVid(p_res, idx);
+			if (m_vids[idx]) {
+				if (idx >= m_noVid) {
+					m_noVid = idx + 1;
+				}
+				if (hadVids) {
+					m_vids[idx]->m_pixelFlag16 |= 0x200;
+				}
+				VID* vid = m_vids[idx];
+				int weapon = vid->m_weaponIdx;
+				if (weapon >= 0 && weapon < m_noWeapon) {
+					vid->m_exData = (VID_EXDATA*) m_weapon + weapon;
+				}
+				else {
+					vid->Error(
+						10,
+						// STRING: ALIEN 0x482978
+						"nWeapon > noWeapon",
+						vid->m_weaponIdx
+					);
+					m_vids[idx]->m_exData = (VID_EXDATA*) m_weapon;
+				}
+				Graph->DrawLoadBar(m_vids[0]);
+			}
+		} while (!p_res->GoNextSub(0x204a424f));
+		if (!p_res->Good())
+			return;
+		if (!loadingRequired)
+			break;
+		for (const int id : p_required) {
+			if (!VidExists(id)) {
+				MYERROR::Log(::Error, "Startup VID %d could not be loaded", id);
+				p_res->Fail("missing or invalid RequiredVids startup asset");
+				return;
+			}
 		}
-	} while (!p_res->GoNextSub(0x204a424f));
+		loadingRequired = false;
+	}
 	int maxX = 0;
 	int maxY = 0;
 	idx = 0;
@@ -1325,14 +1396,16 @@ void MAP::LoadVid(RESOURCE* p_res)
 			++idx;
 		} while (idx < m_noVid);
 	}
-	MYERROR::Log(::Error,
-				 // STRING: ALIEN 0x482920
-				 "LoadVid::No   =%-15i   sizeof(VID)   =%-5i    load time     =%ims   MaxSizeX,Y=%i,%i",
-				 m_noVid,
-				 1156,
-				 Platform_Ticks() - start,
-				 maxX,
-				 maxY);
+	MYERROR::Log(
+		::Error,
+		// STRING: ALIEN 0x482920
+		"LoadVid::No   =%-15i   sizeof(VID)   =%-5i    load time     =%ims   MaxSizeX,Y=%i,%i",
+		m_noVid,
+		1156,
+		Platform_Ticks() - start,
+		maxX,
+		maxY
+	);
 }
 
 // FUNCTION: ALIEN 0x411790
@@ -1389,7 +1462,8 @@ int MAP::LoadWeapon(RESOURCE* p_res)
 {
 	int count = p_res->GetNoSubRes(0x50414557);
 	const int diskBytes = GameDesc->m_weapRecordBytes;
-	if (count <= 0 || (diskBytes != 68 && diskBytes != 612 && diskBytes != 632 && diskBytes != 640) ||
+	if (count <= 0 ||
+		(diskBytes != 24 && diskBytes != 68 && diskBytes != 612 && diskBytes != 632 && diskBytes != 640) ||
 		(size_t) count > (size_t) p_res->m_end / (diskBytes + 4) || p_res->GoBegin(0x50414557)) {
 		p_res->Fail("missing, unsupported or invalid WEAP table");
 		return 0;
@@ -1404,6 +1478,27 @@ int MAP::LoadWeapon(RESOURCE* p_res)
 			return 0;
 		}
 		VID_EXDATA* w = &weapons[i];
+		if (diskBytes == 24) {
+			short values[12] = {};
+			p_res->ReadWords(values, sizeof(values), 2);
+			w->m_unk0x00 = values[0];
+			w->m_unk0x04 = values[1];
+			w->m_unk0x14 = (float) values[2];
+			w->m_unk0x18 = (float) values[5];
+			w->m_unk0x1c = (float) values[3];
+			w->m_unk0x20 = values[6];
+			w->m_buildTime = values[7];
+			w->m_maxAmmo = values[8];
+			w->m_army = values[10];
+			w->m_defaultBehavior = values[9];
+			w->m_unk0x38 = values[11];
+			w->m_legacyLifeTime = 999999;
+			if (!p_res->RequireEnd() || (i + 1 < count && p_res->GoNextSub(0x50414557))) {
+				operator delete(weapons);
+				return 0;
+			}
+			continue;
+		}
 		const bool classicFields = diskBytes == 68 || diskBytes == 612;
 		void* common[] = {&w->m_unk0x00, &w->m_unk0x04, &w->m_unk0x08, &w->m_unk0x0c, &w->m_unk0x10};
 		for (void* field : common) {
@@ -1444,22 +1539,24 @@ int MAP::LoadWeapon(RESOURCE* p_res)
 			p_res->ReadWords(&w->m_unk0x40, 4);
 			p_res->ReadWords(w->m_unk0x44, 28);
 			p_res->ReadWords(w->m_unk0x60, 4);
-			void* arrays[] = {w->m_unk0x64,
-							  w->m_unk0x84,
-							  w->m_unk0xa4,
-							  w->m_unk0xc4,
-							  w->m_unk0xe4,
-							  w->m_unk0x104,
-							  w->m_unk0x124,
-							  w->m_unk0x144,
-							  w->m_unk0x164,
-							  w->m_unk0x184,
-							  w->m_unk0x1a4,
-							  w->m_unk0x1c4,
-							  w->m_unk0x1e4,
-							  w->m_frameSpeed,
-							  w->m_speed,
-							  w->m_zSpeed};
+			void* arrays[] = {
+				w->m_unk0x64,
+				w->m_unk0x84,
+				w->m_unk0xa4,
+				w->m_unk0xc4,
+				w->m_unk0xe4,
+				w->m_unk0x104,
+				w->m_unk0x124,
+				w->m_unk0x144,
+				w->m_unk0x164,
+				w->m_unk0x184,
+				w->m_unk0x1a4,
+				w->m_unk0x1c4,
+				w->m_unk0x1e4,
+				w->m_frameSpeed,
+				w->m_speed,
+				w->m_zSpeed
+			};
 			for (void* field : arrays) {
 				p_res->ReadWords(field, 32);
 			}
@@ -1502,12 +1599,14 @@ void MAP::ReloadVid()
 
 	if (res.OpenForRead(m_resName, 0x41544144)) {
 		if (::Error) {
-			MYERROR::Error(::Error,
-						   "MAP",
-						   7,
-						   // STRING: ALIEN 0x4823a0
-						   "resource file",
-						   0);
+			MYERROR::Error(
+				::Error,
+				"MAP",
+				7,
+				// STRING: ALIEN 0x4823a0
+				"resource file",
+				0
+			);
 		}
 		return;
 	}
@@ -1521,7 +1620,15 @@ void MAP::ReloadVid()
 	}
 	do {
 		i = -1;
-		int readError = res.ReadWords(&i, sizeof(i));
+		int readError;
+		if (GameDesc->m_vidIndexBytes == 2) {
+			short shortIndex = -1;
+			readError = res.ReadWords(&shortIndex, sizeof(shortIndex), 2);
+			i = shortIndex;
+		}
+		else {
+			readError = res.ReadWords(&i, sizeof(i));
+		}
 		if (readError || !ValidVidIndex(i)) {
 			if (::Error) {
 				MYERROR::Error(::Error, "MAP", 4, "nvid > MAX_VID", i);
@@ -1585,9 +1692,11 @@ void MAP::CreateEmptyHardwareGround()
 	m_vids[1024] = vid;
 	vid->m_exData = (VID_EXDATA*) m_weapon;
 	CreateSprite(m_vids[1024], m_w * 0.5f, m_h * 0.5f, 0.0f, ANGLE((unsigned char) 0), 0);
-	MYERROR::Log(::Error,
-				 // STRING: ALIEN 0x482a70
-				 "Create Empty Hardware Ground");
+	MYERROR::Log(
+		::Error,
+		// STRING: ALIEN 0x482a70
+		"Create Empty Hardware Ground"
+	);
 }
 
 // FUNCTION: ALIEN 0x41f0e0
@@ -1619,7 +1728,7 @@ bool MAP::IsVidQueryFor(int p_query)
 	if (p_query & GETSPRITE_VID) {
 		return true;
 	}
-	if (Game_IsZS1()) {
+	if (GameDesc->m_indexedSpriteQueries) {
 		return (p_query & 0xfff) != 0 && !(p_query & 0x1000);
 	}
 	return IsVidQuery(p_query);
@@ -1630,7 +1739,7 @@ int MAP::VidFromQueryFor(int p_query)
 	if (p_query & GETSPRITE_VID) {
 		return p_query & GETSPRITE_VID_INDEX;
 	}
-	if (Game_IsZS1()) {
+	if (GameDesc->m_indexedSpriteQueries) {
 		return IsVidQueryFor(p_query) ? p_query & 0xfff : -1;
 	}
 	return VidFromQuery(p_query);
@@ -1638,12 +1747,12 @@ int MAP::VidFromQueryFor(int p_query)
 
 int MAP::LayerCount()
 {
-	return Game_IsZS1() ? 21 : 17;
+	return GameDesc->m_layerCount;
 }
 
 int MAP::LayerWalkCount()
 {
-	return Game_IsZS1() ? 20 : 16;
+	return GameDesc->m_walkLayerCount;
 }
 
 // FUNCTION: ALIEN 0x4335d0
@@ -1680,11 +1789,6 @@ void __stdcall GetRegistrationInformation(char* p_info)
 }
 
 // FUNCTION: ALIEN 0x435670
-VID** ScriptExecFunc(int p_cmd)
-{
-	return Map->ExecFunc(p_cmd);
-}
-
 static __forceinline int InlineLogicStackInt(LOGICSTACK* p_value)
 {
 	return p_value->Int();
@@ -1718,7 +1822,9 @@ static bool AdaptScriptSpriteQuery(LOGIC& p_logic, int& p_query)
 // STUB: ALIEN 0x435690
 VID** MAP::ExecFunc(int p_cmd)
 {
+	const bool zombieScript = GameDesc->m_scriptDialect == GAME_SCRIPT_ZS1;
 	const bool locoland = GameDesc->m_scriptDialect == GAME_SCRIPT_LOCOLAND;
+	const bool khonHunter = GameDesc->m_scriptDialect == GAME_SCRIPT_KHON_HUNTER;
 	const bool steamAS1 = GameDesc->m_scriptDialect == GAME_SCRIPT_AS1 && GameData_IsSteam();
 	const int rawCommand = p_cmd;
 	p_cmd = ScriptCommandCanonical((unsigned) p_cmd);
@@ -1727,12 +1833,24 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	static int unitType;
+	static int unitArmy;
 	static int unitIterator;
 	static int spriteLayer;
 	static int spriteIterator;
 	static STRING commands;
 	switch (p_cmd) {
 	case 65: { // script: CreateSprite(nvid, x, y, z, direction, parent)
+		if (khonHunter) {
+			int z = PopInt();
+			int y = PopInt();
+			int x = PopInt();
+			int nvid = PopInt();
+			VID* vid = Vid(nvid);
+			SPRITE* sprite =
+				vid == EmptyVid ? nullptr : CreateSprite(vid, (float) x, (float) y, (float) z, ANGLE(0), 0);
+			PushObject(sprite);
+			return 0;
+		}
 		SPRITE* parent = (SPRITE*) m_logic.m_stack.PopObject();
 		int direction = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
 		int z = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
@@ -1759,22 +1877,26 @@ VID** MAP::ExecFunc(int p_cmd)
 			const float drawScale = menuChild ? parent->UIDrawScale() : scale * graph->m_uiPresentationScale;
 			const float shiftX = uiCoordinates ? 0.0f : m_shiftX;
 			const float shiftY = uiCoordinates ? 0.0f : m_shiftY;
-			const auto menuPoint = UI_SCALING::TransformCenteredMenuPoint((float) x - shiftX,
-																		  (float) y - shiftY,
-																		  (float) z,
-																		  0,
-																		  0,
-																		  GameDesc->m_menuScriptWidth,
-																		  GameDesc->m_menuScriptHeight,
-																		  graph->m_width,
-																		  graph->m_height,
-																		  drawScale);
-			sprite = CreateSprite(vid,
-								  menuPoint.m_x + shiftX,
-								  menuPoint.m_y + shiftY,
-								  menuPoint.m_z,
-								  ANGLE((char) direction),
-								  parent);
+			const auto menuPoint = UI_SCALING::TransformCenteredMenuPoint(
+				(float) x - shiftX,
+				(float) y - shiftY,
+				(float) z,
+				0,
+				0,
+				GameDesc->m_menuScriptWidth,
+				GameDesc->m_menuScriptHeight,
+				graph->m_width,
+				graph->m_height,
+				drawScale
+			);
+			sprite = CreateSprite(
+				vid,
+				menuPoint.m_x + shiftX,
+				menuPoint.m_y + shiftY,
+				menuPoint.m_z,
+				ANGLE((char) direction),
+				parent
+			);
 			if (sprite) {
 				sprite->SetMenuScriptLayout(scale);
 			}
@@ -1789,22 +1911,26 @@ VID** MAP::ExecFunc(int p_cmd)
 			SPRITE* anchor = FindStateBarAmmoRoot(this, nvid, x, y, z);
 			if (anchor) {
 				uiScale = anchor->UIScale();
-				point = UI_SCALING::TransformAnchoredScriptPoint((float) x,
-																 (float) y,
-																 (float) z,
-																 graph->m_width,
-																 graph->m_height,
-																 anchor->UIDrawScale(),
-																 anchor->UIAnchorX(),
-																 anchor->UIAnchorY());
+				point = UI_SCALING::TransformAnchoredScriptPoint(
+					(float) x,
+					(float) y,
+					(float) z,
+					graph->m_width,
+					graph->m_height,
+					anchor->UIDrawScale(),
+					anchor->UIAnchorX(),
+					anchor->UIAnchorY()
+				);
 			}
 			else {
-				point = UI_SCALING::TransformScriptPoint((float) x,
-														 (float) y,
-														 (float) z,
-														 graph->m_width,
-														 graph->m_height,
-														 graph->m_uiScale * graph->m_uiPresentationScale);
+				point = UI_SCALING::TransformScriptPoint(
+					(float) x,
+					(float) y,
+					(float) z,
+					graph->m_width,
+					graph->m_height,
+					graph->m_uiScale * graph->m_uiPresentationScale
+				);
 			}
 		}
 		sprite = uiCoordinates ? CreateSprite(vid, point.m_x, point.m_y, point.m_z, ANGLE((char) direction), parent)
@@ -1816,14 +1942,35 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 66: { // script: Flagman(army)
-		MAN* flagman = Flagman(((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int());
-		m_logic.PushObject(flagman);
+		const int army = PopInt();
+		m_logic.PushObject(Flagman(army));
+		return 0;
+	}
+	case 67: { // script: GetObject(nvid, x, y) - first sprite of a VID at a point
+		int y = PopInt();
+		int x = PopInt();
+		int nvid = PopInt();
+		SPRITE* result = 0;
+		if (nvid >= 0 && nvid < m_noVid && m_vids[nvid]) {
+			for (SPRITE* sprite =
+					 Hash->FirstInBox((float) x - 600.0f, (float) y - 600.0f, (float) x + 600.0f, (float) y + 600.0f);
+				 sprite;
+				 sprite = Hash->NextInBox()) {
+				if (sprite->m_vid == m_vids[nvid] && sprite->IsInside((float) x, (float) y)) {
+					result = sprite;
+					break;
+				}
+			}
+		}
+		PushObject(result);
 		return 0;
 	}
 	case 68: { // script: FirstUnit(type)
+		unitArmy = -1;
 		unitType = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
 		SPRITE* sprite = (SPRITE*) Hash->m_list.LastIterate(&unitIterator);
-		while (sprite && !(unitType & sprite->m_vid->m_unk0x0c)) {
+		while (sprite && (!(unitType & sprite->m_vid->m_unk0x0c) ||
+						  (unitArmy >= 0 && int((sprite->m_flag >> 11) & 3) != unitArmy))) {
 			sprite = (SPRITE*) Hash->m_list.NextIterate(&unitIterator);
 		}
 		m_logic.PushObject(sprite);
@@ -1833,11 +1980,43 @@ VID** MAP::ExecFunc(int p_cmd)
 		SPRITE* sprite;
 		do {
 			sprite = (SPRITE*) Hash->m_list.NextIterate(&unitIterator);
-		} while (sprite && !(unitType & sprite->m_vid->m_unk0x0c));
+		} while (sprite && (!(unitType & sprite->m_vid->m_unk0x0c) ||
+							(unitArmy >= 0 && int((sprite->m_flag >> 11) & 3) != unitArmy)));
 		m_logic.PushObject(sprite);
 		return 0;
 	}
 	case 70: { // script: GetSprite(type, x, y, previous)
+		if (khonHunter) {
+			int y = PopInt();
+			int x = PopInt();
+			int type = PopInt();
+			SPRITE* result = 0;
+			if (type != 2) {
+				for (SPRITE* sprite = Hash->FirstInBox(
+						 (float) x - 600.0f,
+						 (float) y - 600.0f,
+						 (float) x + 600.0f,
+						 (float) y + 600.0f
+					 );
+					 sprite;
+					 sprite = Hash->NextInBox()) {
+					const int spriteType = (int) sprite->m_vid->m_unk0x0c;
+					const int spriteClass = (int) sprite->m_vid->m_sprClass;
+					const bool matches = type == 1   ? spriteClass == 21
+										 : type == 3 ? spriteType == 4
+										 : type == 4 ? spriteClass == 2
+										 : type == 5 ? spriteType == 8
+										 : type == 6 ? (spriteType == 4 || spriteType == 8)
+													 : false;
+					if (matches && sprite->IsInside((float) x, (float) y)) {
+						result = sprite;
+						break;
+					}
+				}
+			}
+			PushObject(result);
+			return 0;
+		}
 
 		SPRITE* previous = locoland ? nullptr : (SPRITE*) m_logic.m_stack.PopObject();
 		int y = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
@@ -1889,7 +2068,7 @@ VID** MAP::ExecFunc(int p_cmd)
 	}
 	case 76: { // script: FirstSprite()
 		SPRITE* sprite = 0;
-		if (Game_IsZS1()) {
+		if (zombieScript) {
 			spriteLayer = -1;
 			while (spriteLayer < LayerWalkCount()) {
 				++spriteLayer;
@@ -1919,9 +2098,76 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 79: { // script: Action(unit, action, var1, var2, var3)
+		if (khonHunter) {
+			// The 2001 action numbering predates AS1. Translate the used acts
+			// instead of letting e.g. act_setarmy hit an unrelated handler.
+			int var2 = PopInt();
+			int var1 = PopInt();
+			int action = PopInt();
+			SPRITE* sprite = (SPRITE*) m_logic.m_stack.PopObject();
+			if (!sprite) {
+				PushInt(0);
+				return 0;
+			}
+			if (action >= 0 && action <= 15) {
+				sprite->ChangeAnimation(action);
+				PushInt(0);
+				return 0;
+			}
+			switch (action) {
+			case 37: // act_changeaction
+				sprite->ChangeAnimation(var1);
+				sprite->ChangeDirection(ANGLE((unsigned char) var2));
+				PushInt(0);
+				return 0;
+			case 40: { // act_move
+				SPRITE* goal = new SPRITE(EmptyVid, (float) var1, (float) var2, 0.0f, ANGLE(0), 0);
+				sprite->Move(goal);
+				PushInt(0);
+				return 0;
+			}
+			case 43: // act_damage
+				PushInt((int) sprite->Action(43, var1, var2, 0));
+				return 0;
+			case 67: // act_setbehave
+			case 81: // act_getbehave
+			case 63: // act_addammo
+			case 83: // act_load_object
+			case 84: // act_unload_object
+				PushInt(0);
+				return 0;
+			case 68: // act_changecoor
+				sprite->m_x = (float) var1;
+				sprite->m_y = (float) var2;
+				PushInt(0);
+				return 0;
+			case 69: // act_changecoor_z
+				sprite->m_z = (float) var1;
+				PushInt(0);
+				return 0;
+			case 74: { // act_repair
+				const int maximum = sprite->MaxHp();
+				const int repaired = sprite->m_unk0x54 + var1;
+				sprite->m_unk0x54 = repaired < maximum ? repaired : maximum;
+				PushInt(0);
+				return 0;
+			}
+			case 75: // act_setarmy
+				sprite->ChangeArmy(var1);
+				PushInt(0);
+				return 0;
+			case 76: // act_getarmy
+				PushInt((sprite->m_flag >> 11) & 3);
+				return 0;
+			default:
+				PushInt((int) sprite->Action(action, var1, var2, 0));
+				return 0;
+			}
+		}
 		decomp_intptr var3 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
 		decomp_intptr var2 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
-		decomp_intptr var1 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
+		const auto& first = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n];
+		decomp_intptr var1 = first.Value();
 		int action = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
 		SPRITE* sprite = (SPRITE*) m_logic.m_stack.PopObject();
 		if (sprite) {
@@ -1929,7 +2175,7 @@ VID** MAP::ExecFunc(int p_cmd)
 				sprite->ChangeAnimation(action);
 			}
 			else {
-				if (action == 0x79 || (Game_IsZS1() && (action == 124 || action == 125))) {
+				if (action == 0x79 || (zombieScript && (action == 124 || action == 125))) {
 					decomp_intptr result = sprite->Action(action, var1, var2, var3);
 					if (result) {
 						m_logic.PushStr(*reinterpret_cast<const STRING*>(result));
@@ -1941,7 +2187,7 @@ VID** MAP::ExecFunc(int p_cmd)
 				}
 				if (action == 0x5a || action == 0x9c || action == 0x9b || action == 0x9a || action == 0x65 ||
 					action == 0x67 ||
-					(action == 0x63 && !Game_IsZS1() && GameDesc->m_scriptDialect != GAME_SCRIPT_CRAZY_LUNCH)) {
+					(action == 0x63 && !zombieScript && GameDesc->m_scriptDialect != GAME_SCRIPT_CRAZY_LUNCH)) {
 					decomp_intptr result = sprite->Action(action, var1, var2, var3);
 					m_logic.PushObject(reinterpret_cast<const void*>(result));
 					return 0;
@@ -1978,6 +2224,16 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 82: { // script: AddCommand(unit, action, var1, var2, var3)
+		if (khonHunter) {
+			decomp_intptr var2 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
+			decomp_intptr var1 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
+			int action = PopInt();
+			SPRITE* sprite = (SPRITE*) m_logic.m_stack.PopObject();
+			if (sprite) {
+				sprite->AddActionAfterStop(action, var1, var2, 0);
+			}
+			return 0;
+		}
 		decomp_intptr var3 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
 		decomp_intptr var2 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
 		decomp_intptr var1 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
@@ -2002,12 +2258,12 @@ VID** MAP::ExecFunc(int p_cmd)
 	}
 	case 85: { // script: GetX(unit)
 		SPRITE* sprite = (SPRITE*) m_logic.m_stack.PopObject();
-		PushInt(sprite ? (int) sprite->ScriptX() : 0);
+		PushInt(sprite ? (int) (sprite->ScriptX()) : 0);
 		return 0;
 	}
 	case 86: { // script: GetY(unit)
 		SPRITE* sprite = (SPRITE*) m_logic.m_stack.PopObject();
-		PushInt(sprite ? (int) sprite->ScriptY() : 0);
+		PushInt(sprite ? (int) (sprite->ScriptY()) : 0);
 		return 0;
 	}
 	case 87: { // script: GetZ(unit)
@@ -2094,12 +2350,14 @@ VID** MAP::ExecFunc(int p_cmd)
 		int nvid = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
 		VID* vid = Vid(nvid);
 		if (vid == EmptyVid && ::Error) {
-			MYERROR::Log(::Error,
-						 // STRING: ALIEN 0x484130
-						 "!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
-						 // STRING: ALIEN 0x48411c
-						 "for MenuFind",
-						 nvid);
+			MYERROR::Log(
+				::Error,
+				// STRING: ALIEN 0x484130
+				"!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
+				// STRING: ALIEN 0x48411c
+				"for MenuFind",
+				nvid
+			);
 		}
 		if (vid != EmptyVid &&
 			vid->m_entitiesNumber[0] + vid->m_entitiesNumber[1] + vid->m_entitiesNumber[2] + vid->m_entitiesNumber[3] !=
@@ -2108,7 +2366,7 @@ VID** MAP::ExecFunc(int p_cmd)
 				SPRITE* sprite = (SPRITE*) m_menu.m_data[i];
 				if (sprite->m_vid == vid &&
 					(ndir == 999999 || (unsigned int) ndir == vid->RealDirection(ANGLE(sprite->m_dir)) ||
-					 (Game_IsZS1() && ndir >= 999000 && ndir != 999999 && ndir - 999000 == (int) sprite->m_dir))) {
+					 (zombieScript && ndir >= 999000 && ndir != 999999 && ndir - 999000 == (int) sprite->m_dir))) {
 					m_logic.PushObject(sprite);
 					return 0;
 				}
@@ -2119,7 +2377,8 @@ VID** MAP::ExecFunc(int p_cmd)
 	}
 	case 102: { // script: MenuLoad(filename, opt=1)
 		int opt = steamAS1 ? PopInt() : 0;
-		m_menu.Load(*PopStr(), opt);
+		const STRING menuName(*PopStr());
+		m_menu.Load(menuName, opt);
 		return 0;
 	}
 	case 103: { // script: MenuRelease(filename="")
@@ -2145,6 +2404,30 @@ VID** MAP::ExecFunc(int p_cmd)
 		m_logic.PushInt((int) m_menu.NDirUnderCursor());
 		return 0;
 	case 106: {
+		if (khonHunter) {
+			int action = PopInt();
+			int ndir = PopInt();
+			int nvid = PopInt();
+			VID* vid = Vid(nvid);
+			if (vid && vid != EmptyVid) {
+				for (int i = 0; i < m_menu.m_n; ++i) {
+					SPRITE* sprite = (SPRITE*) m_menu.m_data[i];
+					if (!sprite || sprite->m_vid != vid) {
+						continue;
+					}
+					if (ndir != 999999 && (int) vid->RealDirection(ANGLE((unsigned char) sprite->m_dir)) != ndir) {
+						continue;
+					}
+					if (action >= 16) {
+						sprite->Action(action, 0, 0, 0);
+					}
+					else {
+						sprite->ChangeAnimation(action);
+					}
+				}
+			}
+			return 0;
+		}
 		decomp_intptr var3 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
 		decomp_intptr var2 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
 		decomp_intptr var1 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
@@ -2154,24 +2437,26 @@ VID** MAP::ExecFunc(int p_cmd)
 		VID* vid = Vid(nvid);
 		if (vid == EmptyVid) {
 			if (::Error) {
-				MYERROR::Log(::Error,
-							 "!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
-							 // STRING: ALIEN 0x48410c
-							 "for MenuAction",
-							 nvid);
+				MYERROR::Log(
+					::Error,
+					"!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
+					// STRING: ALIEN 0x48410c
+					"for MenuAction",
+					nvid
+				);
 			}
 			return 0;
 		}
 		for (int i = 0; i < m_menu.m_n; ++i) {
 			SPRITE* sprite = (SPRITE*) m_menu.m_data[i];
-			if (sprite->m_vid == vid &&
+			if (sprite && sprite->m_vid == vid &&
 				(ndir == 999999 || (unsigned int) ndir == vid->RealDirection(ANGLE(sprite->m_dir)) ||
-				 (Game_IsZS1() && ndir >= 999000 && ndir != 999999 && ndir - 999000 == (int) sprite->m_dir))) {
+				 ((zombieScript) && ndir >= 999000 && ndir != 999999 && ndir - 999000 == (int) sprite->m_dir))) {
 
 				if (action >= 17) {
 					sprite->Action(action, var1, var2, var3);
 				}
-				else {
+				else if (action >= 0) {
 					sprite->ChangeAnimation(action);
 				}
 			}
@@ -2185,38 +2470,49 @@ VID** MAP::ExecFunc(int p_cmd)
 		int ndir = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int nvid = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
 		VID* vid = Vid(nvid);
-		if (vid == EmptyVid) {
+		if (vid == EmptyVid || !vid->m_noDir) {
 			if (::Error) {
-				MYERROR::Log(::Error,
-							 "!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
-							 // STRING: ALIEN 0x4840fc
-							 "for MenuCreate",
-							 nvid);
+				MYERROR::Log(
+					::Error,
+					"!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
+					// STRING: ALIEN 0x4840fc
+					"for MenuCreate",
+					nvid
+				);
 			}
 			PushInt(0);
 			return 0;
 		}
 		GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
 		const bool menuCanvas = m_menu.HasScriptCanvas();
-		UI_SCALING::MENU_POINT point =
-			menuCanvas ? UI_SCALING::TransformCenteredMenuPoint((float) x,
-																(float) y,
-																(float) z,
-																0,
-																0,
-																m_menu.ScriptCanvasWidth(),
-																m_menu.ScriptCanvasHeight(),
-																graph->m_width,
-																graph->m_height,
-																graph->m_uiScale * graph->m_uiPresentationScale)
-					   : UI_SCALING::TransformScriptPoint((float) x,
-														  (float) y,
-														  (float) z,
-														  graph->m_width,
-														  graph->m_height,
-														  graph->m_uiScale * graph->m_uiPresentationScale);
-		SPRITE* sprite =
-			CreateSprite(vid, point.m_x, point.m_y, point.m_z, ANGLE((char) ((ndir << 8) / (int) vid->m_noDir)), 0);
+		UI_SCALING::MENU_POINT point = menuCanvas ? UI_SCALING::TransformCenteredMenuPoint(
+														(float) x,
+														(float) y,
+														(float) z,
+														0,
+														0,
+														m_menu.ScriptCanvasWidth(),
+														m_menu.ScriptCanvasHeight(),
+														graph->m_width,
+														graph->m_height,
+														graph->m_uiScale * graph->m_uiPresentationScale
+													)
+												  : UI_SCALING::TransformScriptPoint(
+														(float) x,
+														(float) y,
+														(float) z,
+														graph->m_width,
+														graph->m_height,
+														graph->m_uiScale * graph->m_uiPresentationScale
+													);
+		SPRITE* sprite = CreateSprite(
+			vid,
+			point.m_x,
+			point.m_y,
+			point.m_z,
+			ANGLE((unsigned char) (int64_t(ndir) * 256 / vid->m_noDir)),
+			nullptr
+		);
 		if (sprite) {
 			if (menuCanvas) {
 				sprite->SetMenuScriptLayout(graph->m_uiScale);
@@ -2228,23 +2524,27 @@ VID** MAP::ExecFunc(int p_cmd)
 		PushObject(sprite);
 		return 0;
 	}
-	case 108: // script: SpriteUnderCursor()
-		m_logic.PushObject((m_menu.m_state & 1) ? m_menu.m_underCursor : 0);
+	case 108: { // script: SpriteUnderCursor()
+		m_logic.PushObject((m_menu.m_state & 1) ? m_menu.m_underCursor : nullptr);
 		return 0;
+	}
 	case 109: // script: WorldX() - cursor position in world coordinates
 		PushInt((int) (m_menu.ScriptScreenX(m_input.m_worldX - m_shiftX) + m_shiftX));
 		return 0;
 	case 110: // script: WorldY()
 		PushInt((int) (m_menu.ScriptScreenY(m_input.m_worldY - m_shiftY) + m_shiftY));
 		return 0;
-	case 111: // script: GetKey()
-		m_logic.PushInt(m_input.m_key);
+	case 111: { // script: GetKey()
+		const unsigned int key = m_input.m_key;
+		m_logic.PushInt((int) (key > 0xff ? key >> 8 : key));
 		return 0;
+	}
 	case 112: { // script: SetPause(on)
 		int on = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		if (on) {
 			PauseOn();
-			Mouse->ChangeAnimation(0);
+			if (Mouse)
+				Mouse->ChangeAnimation(0);
 		}
 		else {
 			PauseOff();
@@ -2271,6 +2571,13 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 114: { // script: PutMessage(msg, x, y) - show a message for the current army
+		if (khonHunter) {
+			STRING* msg = PopStr();
+			if (m_player[m_curArmy]) {
+				m_player[m_curArmy]->PutMessage(*msg, 0.0f, 0.0f);
+			}
+			return 0;
+		}
 		int y = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int x = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		STRING* msg = PopStr();
@@ -2306,6 +2613,10 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 118: // script: GetShiftFlag()
+		if (khonHunter) {
+			PopInt();
+			return 0;
+		}
 		m_logic.PushInt(m_shiftFlag);
 		return 0;
 	case 119: // script: ScreenX()
@@ -2336,6 +2647,10 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 124: // script: Quit() - discard the string argument, then close the window
+		if (khonHunter) {
+			m_quit = 1;
+			return 0;
+		}
 		PopStr();
 		m_quit = 1;
 		return 0;
@@ -2389,31 +2704,53 @@ VID** MAP::ExecFunc(int p_cmd)
 		Sound->StopSFX(InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n));
 		return 0;
 	case 134:
-		if (Game_IsZS1()) {
+		if (zombieScript) {
 			Sound->StopMusicFade(PopInt());
 			return 0;
 		}
 		Sound->StopMusic();
 		return 0;
 	case 135: { // script: PlaySFXFromCoor(sfx, x, y) - play a sound at a screen position
+		if (khonHunter) {
+			PopInt();
+			PopInt();
+			PopInt();
+			PopInt();
+			PushInt(0);
+			return 0;
+		}
 		int y = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int x = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int sfx = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		float listenerX;
 		float listenerY;
 		GetAudioListener(&listenerX, &listenerY);
-		Sound->PlaySFXFromCoor(sfx,
-							   VIEWPORT_MATH::RelativeAudioAxis((float) x, listenerX),
-							   VIEWPORT_MATH::RelativeAudioAxis((float) y, listenerY));
+		Sound->PlaySFXFromCoor(
+			sfx,
+			VIEWPORT_MATH::RelativeAudioAxis((float) x, listenerX),
+			VIEWPORT_MATH::RelativeAudioAxis((float) y, listenerY)
+		);
 		return 0;
 	}
 	case 136: { // script: PlayMusicFile(file, loop=1)
-		int fadeMs = Game_IsZS1() ? PopInt() : 0;
+		if (khonHunter) {
+			STRING* name = PopStr();
+			Sound->PlayFile(*name, 1);
+			PushInt(0);
+			return 0;
+		}
+		int fadeMs = zombieScript ? PopInt() : 0;
 		int loop = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		Sound->FadeAndPlayFile(*PopStr(), loop, fadeMs);
 		return 0;
 	}
 	case 137: { // script: Effect(effect, var1, var2, duration)
+		if (khonHunter) {
+			int var = PopInt();
+			int effect = PopInt();
+			((GRAPH_CORE*) Graph)->Effect(effect, var, 0, 0);
+			return 0;
+		}
 		int duration = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int var2 = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int var1 = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
@@ -2428,6 +2765,10 @@ VID** MAP::ExecFunc(int p_cmd)
 		InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		return 0;
 	case 140: { // script: SetGamma(packed) - split a signed per-byte gamma delta and apply
+		if (khonHunter) {
+			PopInt();
+			return 0;
+		}
 		unsigned int val = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
 		int lo = 0;
 		int hi = 0;
@@ -2548,14 +2889,18 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	case 152: { // script: Exec(cmdline) - launch an external program via the shell
 		commands = *PopStr();
-		MYERROR::Log(::Error,
-					 // STRING: ALIEN 0x4840f0
-					 "Exec '%s'",
-					 commands.m_str);
+		MYERROR::Log(
+			::Error,
+			// STRING: ALIEN 0x4840f0
+			"Exec '%s'",
+			commands.m_str
+		);
 		STRING params;
-		commands.After(&params.m_str,
-					   // STRING: ALIEN 0x47f740
-					   " ");
+		commands.After(
+			&params.m_str,
+			// STRING: ALIEN 0x47f740
+			" "
+		);
 		STRING file;
 		commands.Before(&file.m_str, " ");
 		// The script's Exec always names a document or a URL to hand to the
@@ -2591,7 +2936,8 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	case 155: { // script: Random(n) - uniform value in 0..n
 		int n = InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n);
-		m_logic.PushInt(n > 0 ? GameRand() % (n + 1) : 0);
+		const unsigned bound = n > 0 ? unsigned(n) + (1u) : 1u;
+		m_logic.PushInt(n > 0 ? GameRand() % bound : 0);
 		return 0;
 	}
 	case 156: { // script: ChangeZUnit(vidIdx, z) - set the z of every sprite of a vid type
@@ -2600,11 +2946,13 @@ VID** MAP::ExecFunc(int p_cmd)
 		VID* vid = VidExist(vidIdx) ? m_vids[vidIdx] : EmptyVid;
 		if (vid == EmptyVid) {
 			if (::Error) {
-				MYERROR::Log(::Error,
-							 "!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
-							 // STRING: ALIEN 0x4840e0
-							 "for ChangeZUnit",
-							 vidIdx);
+				MYERROR::Log(
+					::Error,
+					"!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
+					// STRING: ALIEN 0x4840e0
+					"for ChangeZUnit",
+					vidIdx
+				);
 			}
 			return 0;
 		}
@@ -2627,7 +2975,8 @@ VID** MAP::ExecFunc(int p_cmd)
 	}
 	case 160: { // script: SetFlagman(army, unit)
 		SPRITE* unit = (SPRITE*) m_logic.m_stack.PopObject();
-		SetFlagman(InlineLogicStackInt((LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n), unit);
+		const int army = PopInt();
+		SetFlagman(army, unit);
 		return 0;
 	}
 	case 161: { // script: CanPlace(vidIdx, x, y, z) - test placement, push the blocker
@@ -2637,11 +2986,13 @@ VID** MAP::ExecFunc(int p_cmd)
 		int vidIdx = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
 		VID* vid = VidExist(vidIdx) ? m_vids[vidIdx] : EmptyVid;
 		if (vid == EmptyVid && ::Error) {
-			MYERROR::Log(::Error,
-						 "!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
-						 // STRING: ALIEN 0x4840d0
-						 "for CanPlace",
-						 vidIdx);
+			MYERROR::Log(
+				::Error,
+				"!!!ERROR!!!SCRIPT: Invalid nvid %s %i",
+				// STRING: ALIEN 0x4840d0
+				"for CanPlace",
+				vidIdx
+			);
 		}
 		PushObject((void*) Hash->CanPlace(vid, (float) x, (float) y, (float) z));
 		return 0;
@@ -2654,13 +3005,14 @@ VID** MAP::ExecFunc(int p_cmd)
 			m_logic.RuntimeError("unsupported GetVidData field for script dialect", rawType);
 			return 0;
 		}
-		if (Game_IsZS1() && type == 245) {
-			PushInt(VidExists(PopInt()) ? 1 : 0);
+		if ((zombieScript) && type == 245) {
+			PushInt(VidExists(PopInt()) != 0);
 			return 0;
 		}
 		VID* vid = PopVid(
 			// STRING: ALIEN 0x4840c4
-			"for GetVid");
+			"for GetVid"
+		);
 		if (vid == EmptyVid) {
 			PushInt(0);
 			return 0;
@@ -2673,13 +3025,13 @@ VID** MAP::ExecFunc(int p_cmd)
 		case 19:
 		case 20:
 		case 21:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				PushInt((int) EncodeGammaPacked(vid->m_gamma[type - 18]));
 				return 0;
 			}
 			break;
 		case 22:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				PushInt(vid->m_flag);
 				return 0;
 			}
@@ -2695,13 +3047,13 @@ VID** MAP::ExecFunc(int p_cmd)
 			}
 			break;
 		case 130:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				PushInt(vid->m_exData->m_unk0x20);
 				return 0;
 			}
 			break;
 		case 134:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				PushInt((int) vid->m_blastRadius);
 				return 0;
 			}
@@ -2709,7 +3061,7 @@ VID** MAP::ExecFunc(int p_cmd)
 		case 239:
 		case 240:
 		case 241:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				float size = type == 239   ? vid->m_footprintWidth
 							 : type == 240 ? vid->m_footprintHeight
 										   : vid->m_unk0x24;
@@ -2720,7 +3072,7 @@ VID** MAP::ExecFunc(int p_cmd)
 		case 242:
 		case 243:
 		case 244:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				float scale = type == 242 ? vid->m_gammaR : type == 243 ? vid->m_gammaG : vid->m_gammaB;
 				PushInt((int) (scale * 1000.0f));
 				return 0;
@@ -2824,11 +3176,13 @@ VID** MAP::ExecFunc(int p_cmd)
 				PushInt(vid->m_aniFireCount[type - 92]);
 				return 0;
 			}
-			Error(14,
-				  // STRING: ALIEN 0x4840b8
-				  "GetVid type",
-				  type);
-			if (Game_IsZS1()) {
+			Error(
+				14,
+				// STRING: ALIEN 0x4840b8
+				"GetVid type",
+				type
+			);
+			if (zombieScript) {
 				PushInt(0);
 			}
 			return 0;
@@ -2847,7 +3201,8 @@ VID** MAP::ExecFunc(int p_cmd)
 		}
 		VID* vid = PopVid(
 			// STRING: ALIEN 0x4840ac
-			"for SetVid");
+			"for SetVid"
+		);
 		if (vid == EmptyVid) {
 			return 0;
 		}
@@ -2856,25 +3211,25 @@ VID** MAP::ExecFunc(int p_cmd)
 			vid->m_defaultMaxHp = value;
 			return 0;
 		case 23:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				vid->m_exData->m_unk0x18 = (float) value;
 				return 0;
 			}
 			break;
 		case 125:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				vid->SetReColorForArmy((unsigned int) value);
 				return 0;
 			}
 			break;
 		case 130:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				vid->m_exData->m_unk0x20 = value;
 				return 0;
 			}
 			break;
 		case 134:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				vid->m_blastRadius = (float) value;
 				return 0;
 			}
@@ -2882,7 +3237,7 @@ VID** MAP::ExecFunc(int p_cmd)
 		case 239:
 		case 240:
 		case 241:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				float* size = type == 239   ? &vid->m_footprintWidth
 							  : type == 240 ? &vid->m_footprintHeight
 											: &vid->m_unk0x24;
@@ -2897,7 +3252,7 @@ VID** MAP::ExecFunc(int p_cmd)
 		case 242:
 		case 243:
 		case 244:
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				float* scale = type == 242 ? &vid->m_gammaR : type == 243 ? &vid->m_gammaG : &vid->m_gammaB;
 				*scale = (float) value * 0.001f;
 				return 0;
@@ -2934,7 +3289,7 @@ VID** MAP::ExecFunc(int p_cmd)
 			return 0;
 		case 48: { // script: VID_SPEED - update the vid and every live sprite's movement override
 			vid->m_unk0x2c = (value == 999999) ? 999999.0f : value * 0.001f;
-			if (Game_IsZS1()) {
+			if (zombieScript) {
 				vid->m_randomSpeed = vid->m_unk0x2c;
 			}
 			int iter;
@@ -2977,10 +3332,12 @@ VID** MAP::ExecFunc(int p_cmd)
 				ExchangeVid(vid, Vid(value));
 			}
 			else {
-				Error(4,
-					  // STRING: ALIEN 0x484098
-					  "SetVid get_image",
-					  value);
+				Error(
+					4,
+					// STRING: ALIEN 0x484098
+					"SetVid get_image",
+					value
+				);
 			}
 			return 0;
 		case 54: // script: VID_MOVE_MASK
@@ -3023,10 +3380,12 @@ VID** MAP::ExecFunc(int p_cmd)
 					}
 				}
 				else {
-					Error(4,
-						  // STRING: ALIEN 0x484088
-						  "SetVid child",
-						  value);
+					Error(
+						4,
+						// STRING: ALIEN 0x484088
+						"SetVid child",
+						value
+					);
 				}
 				return 0;
 			}
@@ -3041,10 +3400,12 @@ VID** MAP::ExecFunc(int p_cmd)
 				vid->m_aniFireCount[type - 92] = value;
 				return 0;
 			}
-			Error(14,
-				  // STRING: ALIEN 0x48407c
-				  "SetVid type",
-				  type);
+			Error(
+				14,
+				// STRING: ALIEN 0x48407c
+				"SetVid type",
+				type
+			);
 			return 0;
 		}
 		m_logic.RuntimeError("unsupported SetVidData field for script dialect", rawType);
@@ -3068,7 +3429,8 @@ VID** MAP::ExecFunc(int p_cmd)
 	case 169: { // script: Genocide(vid) - destroy every sprite of the given vid type
 		VID* vid = PopVid(
 			// STRING: ALIEN 0x48406c
-			"for Genocide");
+			"for Genocide"
+		);
 		if (vid == EmptyVid) {
 			return 0;
 		}
@@ -3083,10 +3445,12 @@ VID** MAP::ExecFunc(int p_cmd)
 	case 170: { // script: ReplaceUnit - swap every old-vid sprite for a new one in place
 		VID* newVid = PopVid(
 			// STRING: ALIEN 0x484058
-			"for Replace Unit 2");
+			"for Replace Unit 2"
+		);
 		VID* oldVid = PopVid(
 			// STRING: ALIEN 0x484044
-			"for Replace Unit 1");
+			"for Replace Unit 1"
+		);
 		if (newVid == EmptyVid || oldVid == EmptyVid) {
 			return 0;
 		}
@@ -3200,8 +3564,9 @@ VID** MAP::ExecFunc(int p_cmd)
 		if (!stream) {
 			Error(7, commands.m_str, 0);
 		}
-		PushInt(stream && mutableScoreFile ? ScriptFileStage(path, stream, false)
-										   : ScriptFileOpen(stream, {}, nativeText));
+		PushInt(
+			stream && mutableScoreFile ? ScriptFileStage(path, stream, false) : ScriptFileOpen(stream, {}, nativeText)
+		);
 		return 0;
 	}
 	case 177: // script: CloseFile(stream)
@@ -3223,19 +3588,67 @@ VID** MAP::ExecFunc(int p_cmd)
 			PushInt(ScriptFileStage(path, nullptr, true));
 			return 0;
 		}
-		PushInt(ScriptFileOpen(FOpen(&commands.m_str,
-									 // STRING: ALIEN 0x48403c
-									 "w+t")));
+		PushInt(ScriptFileOpen(FOpen(
+			&commands.m_str,
+			// STRING: ALIEN 0x48403c
+			"w+t"
+		)));
 		return 0;
 	}
-	case 179: { // script: IsEOF(stream) - true at end of file or for a null stream
+	case 179: {           // script: IsEOF(stream) - true at end of file or for a null stream
+		if (khonHunter) { // PrintText(x, y, text, font)
+			int font = PopInt();
+			STRING* text = PopStr();
+			int y = PopInt();
+			int x = PopInt();
+			VID* vid = Vid(font);
+			SPRITE* sprite = nullptr;
+			if (vid && vid != EmptyVid) {
+				sprite = CreateSprite(vid, (float) x, (float) y, 0.0f, ANGLE(0), 0);
+				if (sprite) {
+					sprite->Action(120, (decomp_intptr) text, 0, 0);
+				}
+			}
+			PushObject(sprite);
+			return 0;
+		}
 		FILE* stream = ScriptFile(PopInt());
 		// The original read the MSVC FILE struct's _IOEOF bit directly.
-		PushInt(GameDesc->m_nativeScriptTextFiles ? (!stream ? 1 : (feof(stream) ? 0x10 : 0))
-												  : (!stream || feof(stream)));
+		PushInt(!stream ? 1 : feof(stream) ? (GameDesc->m_nativeScriptTextFiles ? 0x10 : 1) : 0);
+		return 0;
+	}
+	case 180: { // script: PrintFile(x, y, filename, font)
+		int font = PopInt();
+		STRING* filename = PopStr();
+		int y = PopInt();
+		int x = PopInt();
+		VID* vid = Vid(font);
+		SPRITE* sprite = nullptr;
+		if (vid && vid != EmptyVid) {
+			sprite = CreateSprite(vid, (float) x, (float) y, 0.0f, ANGLE(0), 0);
+			if (sprite) {
+				sprite->Action(123, (decomp_intptr) filename, 0, 0);
+			}
+		}
+		PushObject(sprite);
+		return 0;
+	}
+	case 181: { // script: DeleteText(text)
+		SPRITE* sprite = (SPRITE*) m_logic.m_stack.PopObject();
+		if (sprite) {
+			sprite->ScalarDeletingDestructor(1);
+		}
 		return 0;
 	}
 	case 182: { // script: GetReg(path, name, def)
+		if (khonHunter) {
+			STRING name(*PopStr());
+			STRING path(*PopStr());
+			REGISTRY registry;
+			registry.m_path = path;
+			PushStr(registry.GetString(name, STRING(empty_str)));
+			return 0;
+		}
 		STRING def(*PopStr());
 		STRING name(*PopStr());
 		STRING path(*PopStr());
@@ -3418,7 +3831,7 @@ VID** MAP::ExecFunc(int p_cmd)
 		}
 	}
 	case 231: {
-		if (Game_IsZS1()) {
+		if (zombieScript) {
 			STRING name(*PopStr());
 			for (int i = 0; i < m_menu.m_n; ++i) {
 				SPRITE* sprite = (SPRITE*) m_menu.m_data[i];
@@ -3439,47 +3852,33 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 232:
-		if (!Game_IsZS1()) {
+		if (!zombieScript) {
 			m_logic.RuntimeError("unsupported external command", p_cmd);
 			return 0;
 		}
 		m_logic.PushObject(m_menu.m_underCursor);
 		return 0;
 	case 255: {
-		if (!Game_IsZS1()) {
+		if (!zombieScript) {
 			m_logic.RuntimeError("unsupported external command", p_cmd);
 			return 0;
 		}
-		STRING str2(*PopStr());
-		STRING str1(*PopStr());
-		int var2 = PopInt();
-		int var1 = PopInt();
-		int id = PopInt();
-		int outInt = 0;
-		const void* outObj = 0;
-		STRING outStr;
-		switch (ZS1_SendCommand2(this, id, var1, var2, str1.m_str, str2.m_str, &outInt, &outObj, &outStr)) {
-		case ZS1_CMD_STR:
-			PushStr(outStr);
-			break;
-		case ZS1_CMD_OBJ:
-			m_logic.PushObject(outObj);
-			break;
-		default:
-			PushInt(outInt);
-			break;
-		}
+		ZombieShooter::DispatchSendCommand(*this);
 		return 0;
 	}
 	case 78: {
-		if (!Game_IsZS1()) {
+		if (!zombieScript) {
 			m_logic.RuntimeError("unsupported external command", p_cmd);
 			return 0;
 		}
-		decomp_intptr var3 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
-		decomp_intptr var2 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
-		decomp_intptr var1 = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Value();
-		int act = ((LOGICSTACK*) m_logic.m_stack.m_data)[--m_logic.m_stack.m_n].Int();
+		auto popArgument = [&]() -> decomp_intptr {
+			auto* value = m_logic.m_stack.Pop();
+			return value->Value();
+		};
+		const decomp_intptr var3 = popArgument();
+		const decomp_intptr var2 = popArgument();
+		const decomp_intptr var1 = popArgument();
+		const int act = m_logic.m_stack.Pop()->Int();
 		STRING name(*PopStr());
 		for (int layer = 0; layer < LayerCount(); ++layer) {
 			for (int i = m_layers[layer].m_n - 1; i >= 0; --i) {
@@ -3526,9 +3925,9 @@ VID** MAP::ExecFunc(int p_cmd)
 			MYERROR::Log(
 				::Error,
 				// STRING: ALIEN 0x48400c
-				"\xc1\xee\xf0\xe8\xf1, \xf3 \xf2\xe5\xe1\xff \xe2 PatrolTrain - train \xed\xe5\xe2\xe5\xf0\xed\xfb\xe9 "
-				"%p",
-				(const void*) sprite);
+				"\xc1\xee\xf0\xe8\xf1, \xf3 \xf2\xe5\xe1\xff \xe2 PatrolTrain - train \xed\xe5\xe2\xe5\xf0\xed\xfb\xe9 " "%p",
+				(const void*) sprite
+			);
 		}
 		return 0;
 	}
@@ -3558,7 +3957,8 @@ VID** MAP::ExecFunc(int p_cmd)
 		int index = PopInt();
 		VID* vid = PopVid(
 			// STRING: ALIEN 0x483ff8
-			"for AddUnitLimit");
+			"for AddUnitLimit"
+		);
 		int limit = PopInt();
 		if (vid == EmptyVid) {
 			return 0;
@@ -3597,6 +3997,21 @@ VID** MAP::ExecFunc(int p_cmd)
 		PopObject();
 		PopObject();
 		return 0;
+	case 192: // script: GetNetInfo(type)
+	case 196: // script: GetNetKey(player)
+	case 197: // script: GetNetInputState(player)
+		PopInt();
+		PushInt(0);
+		return 0;
+	case 193: // script: Send(data)
+		PopInt();
+		return 0;
+	case 194: // script: Receive()
+		PushInt(0);
+		return 0;
+	case 195: // script: SetNet(flag)
+		PopInt();
+		return 0;
 	default:
 		m_logic.RuntimeError("unsupported external command", p_cmd);
 		return 0;
@@ -3606,17 +4021,7 @@ VID** MAP::ExecFunc(int p_cmd)
 // FUNCTION: ALIEN 0x43a330
 int MAP::PopInt()
 {
-	LOGICSTACK* e = (LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n;
-	if (e->m_type & 1) {
-		const char* s = e->m_str.m_str;
-		if (s[1] != 'x') {
-			return atoi(s);
-		}
-		int v;
-		sscanf(s, "%i", &v);
-		return v;
-	}
-	return e->m_num;
+	return m_logic.m_stack.Pop()->Int();
 }
 
 // FUNCTION: ALIEN 0x43a470
@@ -3624,12 +4029,14 @@ decomp_intptr MAP::PopObject()
 {
 	LOGICSTACK* top = (LOGICSTACK*) m_logic.m_stack.m_data + m_logic.m_stack.m_n;
 	if (top[-1].m_num && !(top[-1].m_type & 0x10)) {
-		MYERROR::Error(::Error,
-					   "LOGIC",
-					   10,
-					   // STRING: ALIEN 0x48416c
-					   "this variable is not unit",
-					   0);
+		MYERROR::Error(
+			::Error,
+			"LOGIC",
+			10,
+			// STRING: ALIEN 0x48416c
+			"this variable is not unit",
+			0
+		);
 	}
 	LOGICSTACK* e = (LOGICSTACK*) m_logic.m_stack.m_data + --m_logic.m_stack.m_n;
 	if (e->m_type & 1) {
@@ -3668,7 +4075,7 @@ VID* MAP::PopVid(const char* p_context)
 	if (nvid < 0 || nvid >= m_noVid || (vid = m_vids[nvid]) == 0) {
 		vid = EmptyVid;
 	}
-	if (vid == EmptyVid && ::Error) {
+	if (vid == EmptyVid && p_context && ::Error) {
 		MYERROR::Log(::Error, "!!!ERROR!!!SCRIPT: Invalid nvid %s %i", p_context, nvid);
 	}
 	return vid;

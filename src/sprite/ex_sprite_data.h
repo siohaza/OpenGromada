@@ -1,8 +1,11 @@
 #ifndef EX_SPRITE_DATA_H
 #define EX_SPRITE_DATA_H
 
+#include "gfx/gamma.h"
 #include "util/decomp.h"
 #include "util/string.h"
+
+#include <array>
 
 class SPRITE;
 class STREAM;
@@ -78,8 +81,7 @@ public:
 	unsigned int m_time;    // 0x18
 	float m_unk0x1c;        // 0x1c
 	float m_unk0x20;        // 0x20
-	int m_unk0x24;          // 0x24
-	int m_unk0x28;          // 0x28
+	GAMMA m_gamma;          // 0x24
 	LIST_INT m_list;        // 0x2c
 
 	STRING m_spriteName;

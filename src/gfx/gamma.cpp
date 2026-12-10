@@ -1,5 +1,8 @@
 #include "gfx/gamma.h"
 
+#include <bit>
+#include <cstdint>
+
 // FUNCTION: ALIEN 0x414f80
 GAMMA* GAMMA::Add(GAMMA p_a, GAMMA p_b)
 {
@@ -107,9 +110,8 @@ static char CountByteGamma(int p_a, int p_b, int p_time)
 	if (p_b >= 128) {
 		p_b -= 254;
 	}
-	char result = (char) p_a;
-	result += p_time * (p_b - p_a) / 255;
-	return result;
+	const auto product = std::bit_cast<int32_t>(static_cast<uint32_t>(p_time) * static_cast<uint32_t>(p_b - p_a));
+	return static_cast<char>(p_a + product / 255);
 }
 
 // FUNCTION: ALIEN 0x4432e0

@@ -16,9 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-class VID;
-VID** ScriptExecFunc(int p_cmd);
+#include <string>
 
 inline static void InsertLocalLogicVar(
 	NAMED_LIST_LOGICVAR* p_list,
@@ -64,15 +62,34 @@ void LOGIC::Release()
 void LOGIC::RuntimeError(const char* p_reason, int p_detail)
 {
 	if (!m_runtimeFault) {
-		MYERROR::Log(::Error, "SCRIPT [%s] %s byte %d: %s (%d); script halted",
-			GameDesc->m_profileId, m_name.m_str, m_runtimeOffset, p_reason, p_detail);
+		if (std::getenv("ALIEN_SCRIPT_TRACE")) {
+			std::fprintf(
+				stderr,
+				"SCRIPT [%s] %s byte %d: %s (%d)\n",
+				GameDesc->m_profileId,
+				m_name.m_str,
+				m_runtimeOffset,
+				p_reason,
+				p_detail
+			);
+		}
+		MYERROR::Log(
+			::Error,
+			"SCRIPT [%s] %s byte %d: %s (%d); script halted",
+			GameDesc->m_profileId,
+			m_name.m_str,
+			m_runtimeOffset,
+			p_reason,
+			p_detail
+		);
 	}
 	m_runtimeFault = true;
 }
 
 void LOGIC::RebuildExternalSignatures()
 {
-	for (int& count : m_externalArgs) count = -1;
+	for (int& count : m_externalArgs)
+		count = -1;
 	for (int i = 0; i < m_variables.m_n; ++i) {
 		const LOGICVAR& external = m_variables.m_data[i].m_var;
 		if (external.m_flag == 2 && external.m_a >= 0 && external.m_a < 256)
@@ -147,8 +164,6 @@ int LOGIC::LoadLGC(const STRING& p_name)
 	while (!func()) {
 	}
 
-
-
 	MYERROR::Log(
 		::Error,
 		// STRING: ALIEN 0x4830ec
@@ -180,109 +195,6 @@ int LOGIC::LoadLGC(const STRING& p_name)
 	delete[] (char*) m_unk0x44;
 	m_unk0x44 = 0;
 	fclose(file);
-	RebuildExternalSignatures();
-	return 0;
-}
-
-// FUNCTION: ALIEN 0x41f7d0
-int LOGIC::Load(const STRING& p_name)
-{
-	FSTREAM stream;
-	stream.m_file = *p_name.m_str ? Platform_FOpen(p_name.m_str, "rb") : nullptr;
-	Release();
-	m_name = p_name;
-	if (!stream.m_file) {
-		Error(7, empty_str, 0);
-		return 1;
-	}
-	const int fileSize = compat_filelength(stream.m_file);
-	if (fileSize < 4 || fileSize > 64 * 1024 * 1024) {
-		RuntimeError("invalid compiled script size", fileSize);
-		return 1;
-	}
-	std::vector<char> bytes(fileSize);
-	if (fread(bytes.data(), 1, bytes.size(), stream.m_file) != bytes.size()) {
-		RuntimeError("truncated compiled script", fileSize);
-		return 1;
-	}
-	const int stackCount = LOGIC_BYTECODE::ReadInt32(bytes.data());
-	if (stackCount & 0xff000000) return LoadLGC(m_name);
-	size_t offset = 4;
-	auto require = [&](size_t count) {
-		if (count <= bytes.size() - offset) return true;
-		m_runtimeOffset = int(offset);
-		RuntimeError("truncated LGD field", int(count));
-		return false;
-	};
-	auto readString = [&](STRING& out) {
-		const char* begin = bytes.data() + offset;
-		const char* end = (const char*) memchr(begin, 0, bytes.size() - offset);
-		if (!end) {
-			m_runtimeOffset = int(offset);
-			RuntimeError("unterminated LGD string");
-			return false;
-		}
-		out = begin;
-		offset += size_t(end - begin) + 1;
-		return true;
-	};
-	if (stackCount < 0 || size_t(stackCount) > bytes.size() - offset) {
-		RuntimeError("invalid LGD stack count", stackCount);
-		return 1;
-	}
-	m_stack.Expand(stackCount);
-	m_stack.m_n = stackCount;
-	for (int i = 0; i < stackCount; ++i) {
-		if (!require(1)) return 1;
-		LOGICSTACK& item = ((LOGICSTACK*) m_stack.m_data)[i];
-		item.m_type = bytes[offset++];
-		if (!(item.m_type & 8)) continue;
-		if (item.m_type & 1) {
-			if (!readString(item.m_str)) return 1;
-			for (size_t j = 0, n = strlen(item.m_str.m_str); j < n; ++j) item.m_str.m_str[j] ^= 0x17;
-		}
-		else {
-			if (!require(4)) return 1;
-			item.m_num = LOGIC_BYTECODE::ReadInt32(bytes.data() + offset);
-			offset += 4;
-		}
-	}
-	if (!require(4)) return 1;
-	const int variableCount = LOGIC_BYTECODE::ReadInt32(bytes.data() + offset);
-	offset += 4;
-	if (variableCount < 0 || size_t(variableCount) > (bytes.size() - offset) / 21) {
-		RuntimeError("invalid LGD symbol count", variableCount);
-		return 1;
-	}
-	m_variables.Expand(variableCount);
-	m_variables.m_n = variableCount;
-	for (int i = 0; i < variableCount; ++i) {
-		auto& symbol = m_variables.m_data[i];
-		if (!readString(symbol.m_name) || !require(20)) return 1;
-		const char* record = bytes.data() + offset;
-		symbol.m_var.m_flag = record[0];
-
-		symbol.m_var.m_a = LOGIC_BYTECODE::ReadInt32(record + 8);
-		symbol.m_var.m_type = LOGIC_BYTECODE::ReadInt32(record + 12);
-		symbol.m_var.m_extra = LOGIC_BYTECODE::ReadInt32(record + 16);
-		offset += 20;
-	}
-	for (int i = 0; i < variableCount; ++i) {
-		if (!readString(m_variables.m_data[i].m_var.m_value)) return 1;
-	}
-	if (!require(4)) return 1;
-	m_stackPos = LOGIC_BYTECODE::ReadInt32(bytes.data() + offset);
-	offset += 4;
-	if (m_stackPos < 0) {
-		RuntimeError("negative bytecode size", m_stackPos);
-		return 1;
-	}
-	if (!require(size_t(m_stackPos))) return 1;
-	m_stackData = new char[m_stackPos];
-	memcpy(m_stackData, bytes.data() + offset, m_stackPos);
-	for (int i = 0; i < m_variables.m_n; ++i) {
-		if (!strcmp(m_variables.GetName(i), "main")) m_main = i;
-	}
 	RebuildExternalSignatures();
 	return 0;
 }
@@ -550,7 +462,8 @@ int LOGIC::GetLine(STRING* p_out)
 		// STRING: ALIEN 0x481a08
 		" \n\r\t"
 	);
-	return skipempty();
+	skipempty2();
+	return 0;
 }
 
 // FUNCTION: ALIEN 0x4203b0
@@ -791,7 +704,7 @@ void LOGIC::IntVar()
 			} while (Word(","));
 			WordEnd("}");
 		}
-		else if (GameDesc->m_scriptDialect == GAME_SCRIPT_ZS1 && m_inBody && !m_declStatic) {
+		else if (m_inBody && !m_declStatic && GameDesc->HasRuntimeLocalInitializers()) {
 			int slot = m_stack.m_n - 1;
 			vyrag();
 			m_stackData[m_stackPos++] = 38;
@@ -830,17 +743,48 @@ void LOGIC::StringVar()
 		exit(1);
 	}
 
-	int count;
+	int count = 1;
+	bool inferSize = false;
 	if (Word("[")) {
 		flags = 4;
-		count = GetInt();
-		WordEnd("]");
-	}
-	else {
-		count = 1;
+		inferSize = Word("]");
+		if (!inferSize) {
+			count = GetInt();
+			WordEnd("]");
+		}
 	}
 
 	m_variables.Insert(name, LOGICVAR(1, m_stack.GetNo()));
+	if (inferSize) {
+		WordEnd("=");
+		WordEnd("{");
+		count = 0;
+		while (!Word("}")) {
+			const int start = m_stackPos;
+			vyrag();
+			const char* value = m_stackData + start + 1;
+			const int length = m_stackPos - start - 1;
+			if (length < 1 || m_stackData[start] != 2 || memchr(value, 0, length) != value + length - 1) {
+				Error(4, "constant string value", 0);
+				exit(1);
+			}
+			LOGICSTACK item{STRING(value)};
+			item.m_type |= flags | 8;
+			m_stack.Push(item);
+			m_stackPos = start;
+			++count;
+			if (!Word(",")) {
+				WordEnd("}");
+				break;
+			}
+		}
+		if (count == 0) {
+			Error(10, "for [] need initialisation", 0);
+			exit(1);
+		}
+		SetNoElement(count);
+		return;
+	}
 	for (int element = 0; element < count; ++element) {
 		m_stack.Push(LOGICSTACK(STRING(empty_str)));
 		((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_type |= flags;
@@ -863,7 +807,7 @@ void LOGIC::StringVar()
 			} while (Word(","));
 			WordEnd("}");
 		}
-		else if (GameDesc->m_scriptDialect == GAME_SCRIPT_ZS1 && m_inBody && !m_declStatic && !(flags & 4)) {
+		else if (m_inBody && !m_declStatic && GameDesc->HasRuntimeLocalInitializers() && !(flags & 4)) {
 			int slot = m_stack.m_n - 1;
 			vyrag();
 			m_stackData[m_stackPos++] = 38;
@@ -931,6 +875,13 @@ void LOGIC::mnog()
 		}
 		else if (Word("&")) {
 			operation = 37;
+		}
+		// A negative macro expands in place, so "-MARGIN" (MARGIN = -20) leaves a
+		// second minus sign after the unary operator. Fold it into the operand.
+		if (unary == 3 && *m_pos == '-' && m_pos[1] != '-') {
+			++m_pos;
+			unary = 0;
+			skipempty2();
 		}
 
 		if (isdigit(*m_pos)) {
@@ -1218,7 +1169,7 @@ void LOGIC::mnog()
 					}
 					else {
 						LOGICSTACK* item = &((LOGICSTACK*) m_stack.m_data)[entry.m_var.m_a];
-						if (item->m_type & 0x24) {
+						if (!m_gromadaDialect && (item->m_type & 0x24)) {
 							if (command == 32 || command == 33 || command == 34 || command == 35) {
 								Error(
 									10,
@@ -1256,6 +1207,11 @@ void LOGIC::mnog()
 						vyrag();
 						Word(",");
 						++count;
+					}
+					if (m_gromadaDialect) {
+						m_stackData[m_stackPos++] = entry.m_var.m_a;
+						done = true;
+						break;
 					}
 					while (count < entry.m_var.m_extra) {
 						int argument = count + entry.m_var.m_type;
@@ -2086,7 +2042,8 @@ int LOGIC::func()
 	) {
 		int variableCount = m_variables.m_n;
 		GetName(&name);
-		if (m_variables.Location(name) >= 0) {
+		const int existingFunction = m_variables.Location(name);
+		if (existingFunction >= 0 && m_variables.m_data[existingFunction].m_var.m_flag != 2) {
 			Error(
 				10,
 				// STRING: ALIEN 0x483504
@@ -2113,7 +2070,15 @@ int LOGIC::func()
 			) {
 				StringVar();
 			}
-		} while (Word(","));
+			else {
+				if (!isalnum((unsigned char) *m_pos) && *m_pos != '_')
+					break;
+				STRING parameter;
+				GetName(&parameter);
+				const int slot = m_stack.GetNo();
+				m_variables.Insert(parameter, LOGICVAR(1, slot));
+			}
+		} while (Word(",") || Word(";"));
 		WordEnd(")");
 		int parameterCount = m_stack.m_n - stackStart;
 		int code = GetInt();
@@ -2136,8 +2101,18 @@ int LOGIC::func()
 		else if (variableCount < m_variables.m_n) {
 			m_variables.m_n = variableCount;
 		}
-		LOGICVAR function(2, code);
-		InsertLocalLogicVar(&m_variables, name, &function, stackStart, parameterCount);
+		if (existingFunction >= 0) {
+			if (!m_gromadaDialect) {
+				auto& entry = m_variables.m_data[existingFunction].m_var;
+				entry.m_a = code;
+				entry.m_extra = parameterCount;
+			}
+			m_stack.m_n = stackStart;
+		}
+		else {
+			LOGICVAR function(2, code);
+			InsertLocalLogicVar(&m_variables, name, &function, stackStart, parameterCount);
+		}
 		WordEnd(";");
 	}
 	else if (
@@ -2200,7 +2175,7 @@ int LOGIC::func()
 			else if (Word("string")) {
 				StringVar();
 			}
-		} while (Word(","));
+		} while (Word(",") || Word(";"));
 		WordEnd(")");
 		int parameterCount = m_stack.m_n - stackStart;
 
@@ -2255,14 +2230,16 @@ int LOGIC::func()
 		m_inBody = 0;
 		m_stackData[m_stackPos++] = 31;
 
-		if (variableCount <= 0) {
-			m_variables.m_max = 0;
-			m_variables.m_n = 0;
-			delete[] m_variables.m_data;
-			m_variables.m_data = 0;
-		}
-		else if (variableCount < m_variables.m_n) {
-			m_variables.m_n = variableCount;
+		if (!m_gromadaDialect) {
+			if (variableCount <= 0) {
+				m_variables.m_max = 0;
+				m_variables.m_n = 0;
+				delete[] m_variables.m_data;
+				m_variables.m_data = 0;
+			}
+			else if (variableCount < m_variables.m_n) {
+				m_variables.m_n = variableCount;
+			}
 		}
 		if (declared >= 0) {
 			LOGICVAR* proto = &m_variables.m_data[declared].m_var;
@@ -2306,12 +2283,15 @@ char** LOGIC::GetVariableStr(char** p_out, const STRING& p_name)
 		operator delete(variableName);
 	}
 	if (variable < 0) {
-		MYERROR::Log(
-			::Error,
-			// STRING: ALIEN 0x483560
-			"!!!ERROR!!! SCRIPT Can't find variable '%s' in GetVariableString",
-			p_name.m_str
-		);
+		const bool indexedTextId = strchr(p_name.m_str, '[') != nullptr;
+		if (!indexedTextId) {
+			MYERROR::Log(
+				::Error,
+				// STRING: ALIEN 0x483560
+				"!!!ERROR!!! SCRIPT Can't find variable '%s' in GetVariableString",
+				p_name.m_str
+			);
+		}
 		const char* str = empty_str;
 		if (str && *str) {
 			unsigned int len = strlen(str);

@@ -33,8 +33,8 @@ bool ReadHeaderWord(FILE* file, unsigned int& value)
 	if (fread(bytes, 1, sizeof(bytes), file) != sizeof(bytes)) {
 		return false;
 	}
-	value = (unsigned int) bytes[0] | ((unsigned int) bytes[1] << 8) |
-		((unsigned int) bytes[2] << 16) | ((unsigned int) bytes[3] << 24);
+	value = (unsigned int) bytes[0] | ((unsigned int) bytes[1] << 8) | ((unsigned int) bytes[2] << 16) |
+			((unsigned int) bytes[3] << 24);
 	return true;
 }
 
@@ -70,9 +70,16 @@ RESOURCE::RESOURCE()
 bool RESOURCE::Fail(const char* p_reason)
 {
 	if (!m_failed) {
-		MYERROR::Log(::Error, "Resource error: profile=%s file='%s' section='%.4s' record=%i offset=%ld: %s",
-			GameDesc ? GameDesc->m_profileId : "unknown", m_name.m_str, FOURCC_TEXT(m_type).m_text,
-			m_recordIndex, m_file ? ftell(m_file) : -1L, p_reason);
+		MYERROR::Log(
+			::Error,
+			"Resource error: profile=%s file='%s' section='%.4s' record=%i offset=%ld: %s",
+			GameDesc ? GameDesc->m_profileId : "unknown",
+			m_name.m_str,
+			FOURCC_TEXT(m_type).m_text,
+			m_recordIndex,
+			m_file ? ftell(m_file) : -1L,
+			p_reason
+		);
 	}
 	m_failed = true;
 	return false;
@@ -104,8 +111,8 @@ int RESOURCE::ReadWords(void* p_buf, int p_size, int p_wordSize)
 			memcpy(bytes + i, &value, 2);
 		}
 		else {
-			uint32_t value = uint32_t(bytes[i]) | (uint32_t(bytes[i + 1]) << 8) |
-				(uint32_t(bytes[i + 2]) << 16) | (uint32_t(bytes[i + 3]) << 24);
+			uint32_t value = uint32_t(bytes[i]) | (uint32_t(bytes[i + 1]) << 8) | (uint32_t(bytes[i + 2]) << 16) |
+							 (uint32_t(bytes[i + 3]) << 24);
 			memcpy(bytes + i, &value, 4);
 		}
 	}
@@ -162,7 +169,8 @@ STRING* RESOURCE::Close()
 		}
 		const int result = fclose(file);
 		m_file = 0;
-		if (result) Fail("cannot flush or close resource stream");
+		if (result)
+			Fail("cannot flush or close resource stream");
 	}
 	m_file = 0;
 	m_end = 0;
@@ -189,8 +197,8 @@ int RESOURCE::Open(FILE* p_file, unsigned int p_type)
 	}
 	long begin = ftell(p_file);
 	unsigned int signature = 0, size = 0, type = 0;
-	if (begin < 0 || begin > INT_MAX - 12 || !ReadHeaderWord(p_file, signature) ||
-		!ReadHeaderWord(p_file, size) || !ReadHeaderWord(p_file, type)) {
+	if (begin < 0 || begin > INT_MAX - 12 || !ReadHeaderWord(p_file, signature) || !ReadHeaderWord(p_file, size) ||
+		!ReadHeaderWord(p_file, type)) {
 		Fail("truncated container header");
 		Close();
 		return 4;
@@ -206,12 +214,11 @@ int RESOURCE::Open(FILE* p_file, unsigned int p_type)
 	}
 	if (type != p_type && p_type != 0x20594e41) {
 
-
 		Close();
 		return 3;
 	}
-	if (size < 4 || uint64_t(begin) + 8 + size > INT_MAX ||
-		fseek(p_file, 0, SEEK_END) || uint64_t(ftell(p_file)) < uint64_t(begin) + 8 + size) {
+	if (size < 4 || uint64_t(begin) + 8 + size > INT_MAX || fseek(p_file, 0, SEEK_END) ||
+		uint64_t(ftell(p_file)) < uint64_t(begin) + 8 + size) {
 		Fail("container length exceeds file boundary");
 		Close();
 		return 3;
@@ -224,9 +231,6 @@ int RESOURCE::Open(FILE* p_file, unsigned int p_type)
 		return 3;
 	}
 	m_fileEnd = (int) fileEnd;
-
-
-
 
 	GoBegin(0x20594e41);
 	if (m_failed) {
@@ -333,7 +337,8 @@ int RESOURCE::Write(const void* p_buf, int p_size)
 		}
 		m_state = 0;
 		result = p_size - fwrite(p_buf, 1, p_size, m_file);
-		if (result) Fail("short resource write");
+		if (result)
+			Fail("short resource write");
 	}
 	return result;
 }
@@ -354,8 +359,7 @@ int RESOURCE::ReadPacked(void* p_buf, unsigned int p_size, FILTER* p_filter)
 		return p_size;
 	}
 	int decoded = p_filter->Read(p_buf, p_size, file);
-	if (decoded < 0 || (unsigned int) decoded > p_size ||
-		(m_readOnly && ftell(file) > m_readEnd)) {
+	if (decoded < 0 || (unsigned int) decoded > p_size || (m_readOnly && ftell(file) > m_readEnd)) {
 		Fail("packed stream exceeds its record");
 		return p_size;
 	}
@@ -409,15 +413,20 @@ int RESOURCE::GoNext(int p_type)
 		m_resPos = (int) next;
 		m_state = 2;
 		unsigned int type = 0, size = 0;
-		if (fseek(m_file, m_resPos, SEEK_SET) || !ReadHeaderWord(m_file, type) ||
-			!ReadHeaderWord(m_file, size) || uint64_t(m_resPos) + 8 + size > (unsigned int) fileEnd) {
+		if (fseek(m_file, m_resPos, SEEK_SET) || !ReadHeaderWord(m_file, type) || !ReadHeaderWord(m_file, size) ||
+			uint64_t(m_resPos) + 8 + size > (unsigned int) fileEnd) {
 			Fail("section length exceeds physical file boundary");
 			return 1;
 		}
 		if (m_readOnly && uint64_t(m_resPos) + 8 + size > (unsigned int) m_end + 1u) {
-			MYERROR::Log(::Error, "Resource compatibility: profile=%s file='%s' section='%.4s' offset=%i: "
-				"complete section extends past original container length", GameDesc->m_profileId,
-				m_name.m_str, FOURCC_TEXT(type).m_text, m_resPos);
+			MYERROR::Log(
+				::Error,
+				"Resource compatibility: profile=%s file='%s' section='%.4s' offset=%i: " "complete section extends past original container length",
+				GameDesc->m_profileId,
+				m_name.m_str,
+				FOURCC_TEXT(type).m_text,
+				m_resPos
+			);
 		}
 		m_type = (int) type;
 		m_resSize = (int) size;
@@ -454,8 +463,8 @@ int RESOURCE::GoNext(int p_type)
 			for (unsigned int i = 0; i < count; ++i) {
 				unsigned int recordSize = 0;
 				m_recordIndex = (int) i;
-				if (cursor > m_readEnd - 4 || fseek(m_file, cursor, SEEK_SET) ||
-					!ReadHeaderWord(m_file, recordSize) || recordSize > (unsigned int) (m_readEnd - cursor - 4)) {
+				if (cursor > m_readEnd - 4 || fseek(m_file, cursor, SEEK_SET) || !ReadHeaderWord(m_file, recordSize) ||
+					recordSize > (unsigned int) (m_readEnd - cursor - 4)) {
 					Fail("record length exceeds section boundary");
 					return 1;
 				}
@@ -523,8 +532,8 @@ int RESOURCE::PreAppend(unsigned int p_sig, FILTER* p_filter)
 	}
 	while (!GoNext(0x20594e41))
 		;
-	if (m_failed) return -1;
-
+	if (m_failed)
+		return -1;
 
 	if (m_type != (int) p_sig || !(m_subFlags & 0x80000000u) || (m_subFlags & 0x100) || p_filter) {
 		const int64_t sectionPos = int64_t(m_resPos) + ((int64_t(m_resSize) + 1) & ~int64_t(1)) + 8;
@@ -539,7 +548,8 @@ int RESOURCE::PreAppend(unsigned int p_sig, FILTER* p_filter)
 		m_resPos = (int) sectionPos;
 		m_resSize = 12;
 	}
-	if (p_filter) m_subFlags |= 0x100;
+	if (p_filter)
+		m_subFlags |= 0x100;
 	const int64_t recordPos = int64_t(m_resPos) + m_resSize + 8;
 	if (recordPos + 4 > INT_MAX) {
 		Fail("appended record exceeds resource limits");
@@ -565,8 +575,7 @@ int RESOURCE::PostAppend()
 		return 1;
 	}
 	const long end = ftell(m_file);
-	if (end < int64_t(m_subPos) + 4 || end > INT_MAX ||
-		int64_t(m_resSize) + end - m_subPos > INT_MAX) {
+	if (end < int64_t(m_subPos) + 4 || end > INT_MAX || int64_t(m_resSize) + end - m_subPos > INT_MAX) {
 		Fail("invalid completed resource record length");
 		return 1;
 	}
@@ -577,7 +586,6 @@ int RESOURCE::PostAppend()
 	m_subSize = size;
 	m_resSize += size + 4;
 
-
 	m_end = m_subPos + 4 + size;
 	m_state = 2;
 	if (fseek(m_file, m_subPos, SEEK_SET)) {
@@ -585,7 +593,8 @@ int RESOURCE::PostAppend()
 		return 1;
 	}
 	m_subPos += m_subSize + 4;
-	if (Write(&m_subSize, 4)) return 1;
+	if (Write(&m_subSize, 4))
+		return 1;
 	m_state = 2;
 	if (fseek(m_file, m_resPos, SEEK_SET)) {
 		Fail("cannot seek resource section header");
@@ -675,8 +684,7 @@ int RESOURCE::Load(unsigned int p_type, void** p_out, int p_size)
 	}
 	char* data = static_cast<char*>(operator new((size_t) count * p_size));
 	for (int i = 0; i < count; ++i) {
-		if (m_subSize != p_size || Read(data + (size_t) i * p_size, p_size) ||
-			(i + 1 < count && GoNextSub(p_type))) {
+		if (m_subSize != p_size || Read(data + (size_t) i * p_size, p_size) || (i + 1 < count && GoNextSub(p_type))) {
 			Fail("fixed-record table length mismatch");
 			operator delete(data);
 			return 0;
@@ -709,9 +717,6 @@ int RESOURCE::Append(RESOURCE* p_src, unsigned int p_type)
 		return 1;
 	}
 
-
-
-
 	if (p_src->m_signature != m_signature) {
 		Fail("cannot append sections with a different resource framing");
 		return 1;
@@ -720,14 +725,12 @@ int RESOURCE::Append(RESOURCE* p_src, unsigned int p_type)
 	for (int found = p_src->GoBegin(p_type); !found; found = p_src->GoNext(p_type)) {
 		const int64_t destination = (int64_t(m_end) + 1) & ~int64_t(1);
 		const int64_t length = int64_t(p_src->m_resSize) + 8;
-		if (length < 8 || destination + length > INT_MAX ||
-			int64_t(p_src->m_resPos) + length > p_src->m_fileEnd) {
+		if (length < 8 || destination + length > INT_MAX || int64_t(p_src->m_resPos) + length > p_src->m_fileEnd) {
 			Fail("appended section exceeds resource limits");
 			return 1;
 		}
 		m_state = p_src->m_state = 2;
-		if (fseek(m_file, m_end, SEEK_SET) ||
-			(destination != m_end && fputc(0, m_file) == EOF) ||
+		if (fseek(m_file, m_end, SEEK_SET) || (destination != m_end && fputc(0, m_file) == EOF) ||
 			fseek(p_src->m_file, p_src->m_resPos, SEEK_SET)) {
 			Fail("cannot seek resource append stream");
 			return 1;

@@ -58,6 +58,14 @@ void RELATION::Insert(void* p_first, void* p_second)
 	}
 }
 
+void RELATION::ForgetTarget(const SPRITE* p_sprite)
+{
+	for (int i = 0; i < m_second.m_n; ++i) {
+		if (m_second.m_data[i] == p_sprite)
+			m_second.m_data[i] = nullptr;
+	}
+}
+
 // FUNCTION: ALIEN 0x412c60
 void RELATION::Release()
 {

@@ -1,6 +1,10 @@
 #ifndef MAP_H
 #define MAP_H
 
+#include <span>
+#include <string>
+#include <vector>
+
 #include "game/input_as.h"
 #include "game/man.h"
 #include "game/player.h"
@@ -101,14 +105,14 @@ public:
 	float m_shiftX;                                 // 0x50
 	float m_shiftY;                                 // 0x54
 	SPRITE_LIST m_layers[MAX_LAYERS];
-	LOGIC m_logic;                                  // 0x168
-	RESOURCE m_resource;                            // 0x1c0
-	RELATION m_relation;                            // 0x200
-	short* m_groundz;                               // 0x220
-	short* m_tempGroundz;                           // 0x224
-	int m_groundW;                                  // 0x228
-	int m_groundH;                                  // 0x22c
-	void* m_window;                                 // 0x234
+	LOGIC m_logic;        // 0x168
+	RESOURCE m_resource;  // 0x1c0
+	RELATION m_relation;  // 0x200
+	short* m_groundz;     // 0x220
+	short* m_tempGroundz; // 0x224
+	int m_groundW;        // 0x228
+	int m_groundH;        // 0x22c
+	void* m_window;       // 0x234
 
 	int m_quit;
 	undefined4 m_curArmy; // 0x23c
@@ -159,7 +163,7 @@ public:
 	int LoadWeapon(RESOURCE* p_res);
 	void DeleteExtraVid();
 	float GetGroundZScr(float p_x, float p_y);
-	void LoadVid(RESOURCE* p_res);
+	void LoadVid(RESOURCE* p_res, std::span<const int> p_required = {});
 	VID* CreateVid(RESOURCE* p_res, int p_idx);
 	STRING* PopStr();
 	float GetGroundZ_ff(float p_x, float p_y);
@@ -200,10 +204,16 @@ public:
 	void ClearTerrainCamera();
 	bool CurrentTerrainViewSafe() const;
 	SPRITE* ReadPointer(STREAM* p_stream);
+	bool LoadPlayerReferences(RESOURCE& p_resource);
 	SPRITE* LoadSprite(RESOURCE* p_resource, int p_version);
+	SPRITE* CreateLoadedSprite(const struct MAP_SPRITE_RECORD& p_record, RELATION& p_relation);
 	SPRITE* OldLoadSprite(RESOURCE* p_resource);
 	int RemoveSpriteFromLayer(SPRITE* p_sprite);
 	void InsertSpriteToLayer(SPRITE* p_sprite);
+
+private:
+	friend class SPRITE;
+	void DeleteLayerSprites();
 };
 
 // SYNTHETIC: ALIEN 0x40b140

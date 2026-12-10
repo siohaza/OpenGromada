@@ -92,7 +92,13 @@ inline RESOLUTION ResolveOutput(int p_width, int p_height, int p_desktopWidth, i
 	return SanitizeOutput(p_width, p_height);
 }
 
-inline RESOLUTION ResolveInternal(int p_outputWidth, int p_outputHeight, int p_renderWidth, bool p_native, int p_baseHeight = 480)
+inline RESOLUTION ResolveInternal(
+	int p_outputWidth,
+	int p_outputHeight,
+	int p_renderWidth,
+	bool p_native,
+	int p_baseHeight = 480
+)
 {
 	RESOLUTION output = SanitizeOutput(p_outputWidth, p_outputHeight);
 	if (p_native) {
@@ -132,7 +138,13 @@ inline RESOLUTION ResolveGameplayInternal(RESOLUTION p_frame, RESOLUTION p_outpu
 	return FitAspectWithin(p_outputAspect, maxWidth, maxHeight);
 }
 
-inline RESOLUTION ResolveMapSafeInternal(RESOLUTION p_frame, RESOLUTION p_outputAspect, int p_mapWidth, int p_mapHeight, int p_baseHeight = 480)
+inline RESOLUTION ResolveMapSafeInternal(
+	RESOLUTION p_frame,
+	RESOLUTION p_outputAspect,
+	int p_mapWidth,
+	int p_mapHeight,
+	int p_baseHeight = 480
+)
 {
 	if (p_frame.m_width <= 0 || p_frame.m_height <= 0 || p_mapWidth <= 0 || p_mapHeight <= 0) {
 		return p_frame;
@@ -173,7 +185,13 @@ inline int ResolveUIScale(int p_width, int p_height, int p_override, int p_baseW
 	return scale;
 }
 
-inline int ResolveGameplayUIScale(int p_outputWidth, int p_outputHeight, int p_override, int p_baseWidth = 640, int p_baseHeight = 480)
+inline int ResolveGameplayUIScale(
+	int p_outputWidth,
+	int p_outputHeight,
+	int p_override,
+	int p_baseWidth = 640,
+	int p_baseHeight = 480
+)
 {
 	if (p_override >= 1 && p_override <= 3) {
 		return p_override;

@@ -8,8 +8,6 @@
 #include "game/viewport_math.h"
 #include "gfx/color.h"
 #include "gfx/gamma.h"
-#include "gfx/gpu_backend.h"
-#include "gfx/gpu_texture.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
 #include "gfx/sprite_rotate.h"
@@ -20,8 +18,13 @@
 #include "util/resource.h"
 #include "video/vid_exdata.h"
 
+#include <vector>
+
+#include <algorithm>
+#include <string>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,6 +77,7 @@ void* VID_HARDWARE::ScalarDeletingDestructor(unsigned int p_flags)
 
 // FUNCTION: ALIEN 0x4196a0
 VID_HARDWARE::VID_HARDWARE(VID_HARDWARE& p_other)
+	: m_pngFrames(p_other.m_pngFrames), m_hasGlyphWidths(p_other.m_hasGlyphWidths)
 {
 	m_weaponPtr = p_other.m_weaponPtr;
 	p_other.m_weaponPtr = this;
@@ -107,7 +111,8 @@ VID_HARDWARE::VID_HARDWARE(int p_idx, int p_w, int p_h)
 	m_layer = 0;
 	SetName(
 		// STRING: ALIEN 0x482c3c
-		"Self Created Hardware Prerendered Ground ");
+		"Self Created Hardware Prerendered Ground "
+	);
 	int cells = (p_w / 256 + 1) * (p_h / 256 + 1) + 1;
 	m_pixelFlag16 = 0x225;
 	VID_CHILD* children = (VID_CHILD*) operator new(sizeof(VID_CHILD) * cells);
@@ -142,10 +147,12 @@ VID_HARDWARE::VID_HARDWARE(int p_idx, int p_w, int p_h)
 	TEXTURE** textures = (TEXTURE**) operator new(sizeof(TEXTURE*) * (short) m_unk0x488);
 	m_unk0x48c = textures;
 	if (!m_unk0x48c) {
-		Error(2,
-			  // STRING: ALIEN 0x482c28
-			  "textures",
-			  (short) m_unk0x488);
+		Error(
+			2,
+			// STRING: ALIEN 0x482c28
+			"textures",
+			(short) m_unk0x488
+		);
 		return;
 	}
 	for (int t = 0; t < (short) m_unk0x488; t += 2) {
@@ -207,7 +214,8 @@ void VID_HARDWARE::DrawVidToVid(const SPRITE* p_sprite)
 				int halfW = child->m_w / 2;
 				int dx = VIEWPORT_MATH::LegacyCoordinateDifference(
 					VIEWPORT_MATH::LegacyCoordinate((double) child->m_offsetX + child->m_x + halfW),
-					sx);
+					sx
+				);
 				if (dx < 0) {
 					dx = VIEWPORT_MATH::LegacyCoordinateDifference(0, dx);
 				}
@@ -215,22 +223,29 @@ void VID_HARDWARE::DrawVidToVid(const SPRITE* p_sprite)
 					int halfH = child->m_h / 2;
 					int dy = VIEWPORT_MATH::LegacyCoordinateDifference(
 						VIEWPORT_MATH::LegacyCoordinate((double) child->m_offsetY + child->m_y + halfH),
-						sy);
+						sy
+					);
 					if (dy < 0) {
 						dy = VIEWPORT_MATH::LegacyCoordinateDifference(0, dy);
 					}
 					if (dy < halfH + p_sprite->m_vid->m_messageLineHeight / 2) {
-						graph->SetViewPort((float) child->m_x,
-										   (float) child->m_y,
-										   (float) (child->m_x + child->m_w),
-										   (float) (child->m_y + child->m_h));
-						TerrainCoverageBegin(m_terrainCoverage,
-											 child->m_offsetX - child->m_x,
-											 child->m_offsetY - child->m_y);
-						p_sprite->m_vid->DrawToVid(p_sprite,
-												   child,
-												   m_unk0x48c[child->m_texture],
-												   m_unk0x48c[child->m_texture + 1]);
+						graph->SetViewPort(
+							(float) child->m_x,
+							(float) child->m_y,
+							(float) (child->m_x + child->m_w),
+							(float) (child->m_y + child->m_h)
+						);
+						TerrainCoverageBegin(
+							m_terrainCoverage,
+							child->m_offsetX - child->m_x,
+							child->m_offsetY - child->m_y
+						);
+						p_sprite->m_vid->DrawToVid(
+							p_sprite,
+							child,
+							m_unk0x48c[child->m_texture],
+							m_unk0x48c[child->m_texture + 1]
+						);
 						TerrainCoverageEnd();
 					}
 				}
@@ -250,17 +265,259 @@ TERRAIN_COVERAGE* VID_HARDWARE::TakeTerrainCoverage()
 	return result;
 }
 
+static unsigned int DxtColor(unsigned short p_color)
+{
+	const unsigned int r = ((p_color >> 11) & 0x1f) * 255 / 31;
+	const unsigned int g = ((p_color >> 5) & 0x3f) * 255 / 63;
+	const unsigned int b = (p_color & 0x1f) * 255 / 31;
+	return 0xff000000u | (r << 16) | (g << 8) | b;
+}
+
+static void DecodeDxtBlock(const unsigned char* p_src, bool p_dxt3, unsigned int* p_dst, int p_stride)
+{
+	unsigned short colors[2];
+	unsigned int indices;
+	int offset = 0;
+	unsigned long long alpha = 0;
+	if (p_dxt3) {
+		memcpy(&alpha, p_src, 8);
+		offset = 8;
+	}
+	memcpy(colors, p_src + offset, 4);
+	memcpy(&indices, p_src + offset + 4, 4);
+	unsigned int palette[4];
+	palette[0] = DxtColor(colors[0]);
+	palette[1] = DxtColor(colors[1]);
+	const auto mix = [](unsigned int p_a, unsigned int p_b, int p_weightA, int p_weightB, int p_divisor) {
+		const unsigned int r = (((p_a >> 16) & 0xff) * p_weightA + ((p_b >> 16) & 0xff) * p_weightB) / p_divisor;
+		const unsigned int g = (((p_a >> 8) & 0xff) * p_weightA + ((p_b >> 8) & 0xff) * p_weightB) / p_divisor;
+		const unsigned int b = ((p_a & 0xff) * p_weightA + (p_b & 0xff) * p_weightB) / p_divisor;
+		return 0xff000000u | (r << 16) | (g << 8) | b;
+	};
+	palette[2] = mix(palette[0], palette[1], 1, 1, 2);
+	palette[3] = colors[0] > colors[1] ? mix(palette[0], palette[1], 1, 2, 3) : 0;
+	for (int y = 0; y < 4; ++y) {
+		for (int x = 0; x < 4; ++x) {
+			const int index = (indices >> (2 * (y * 4 + x))) & 3;
+			unsigned int color = palette[index];
+			if (p_dxt3) {
+				const int a4 = (alpha >> (4 * (y * 4 + x))) & 0xf;
+				color = (color & 0x00ffffff) | ((unsigned int) (a4 * 17) << 24);
+			}
+			p_dst[y * p_stride + x] = color;
+		}
+	}
+}
+
+static void DecodeDxt(
+	const unsigned char* p_src,
+	int p_width,
+	int p_height,
+	bool p_dxt3,
+	unsigned int* p_dst,
+	int p_pitch
+)
+{
+	const int blockBytes = p_dxt3 ? 16 : 8;
+	for (int by = 0; by < p_height; by += 4) {
+		for (int bx = 0; bx < p_width; bx += 4) {
+			unsigned int block[16];
+			DecodeDxtBlock(p_src, p_dxt3, block, 4);
+			p_src += blockBytes;
+			for (int y = 0; y < 4 && by + y < p_height; ++y) {
+				for (int x = 0; x < 4 && bx + x < p_width; ++x) {
+					p_dst[(size_t) (by + y) * p_pitch + bx + x] = block[y * 4 + x];
+				}
+			}
+		}
+	}
+}
+
 // STUB: ALIEN 0x419d20
 void VID_HARDWARE::Load(RESOURCE* p_res)
 {
+	if (GameDesc->m_objSchema == GAME_OBJ_KHON_HUNTER) {
+		// 2001 Khon Hunter tiled VIDs keep the frame table in DATA and the
+		// DXT/raw textures (plus optional D16 height maps) in SURF.
+		if (p_res->GoNext(0x41544144 /* 'DATA' */)) {
+			p_res->Fail("missing tiled DATA table");
+			return;
+		}
+		short surfaceCount = 0;
+		if (p_res->Read(&surfaceCount, 2) || surfaceCount < 0 || m_dotFrameCount <= 0) {
+			p_res->Fail("invalid tiled surface count");
+			return;
+		}
+		if (surfaceCount == 0) {
+			m_unk0x488 = 0;
+			m_unk0x484 = new VID_TEXCOOR[(size_t) m_dotFrameCount]();
+			SetLayer();
+			return;
+		}
+		struct KHON_FRAME {
+			short m_offsetX;
+			short m_offsetY;
+			short m_texture;
+			short m_width;
+			short m_height;
+			short m_pad;
+			float m_u0;
+			float m_v0;
+			float m_u1;
+			float m_v1;
+			float m_u2;
+			float m_v2;
+			float m_u3;
+			float m_v3;
+		};
+		std::vector<KHON_FRAME> frames((size_t) m_dotFrameCount);
+		if (p_res->Read(frames.data(), int(frames.size() * sizeof(KHON_FRAME)))) {
+			p_res->Fail("truncated tiled frame table");
+			return;
+		}
+		const bool hasDepth = (m_pixelFlag16 & 4) != 0;
+		const int textureSlots = surfaceCount * (hasDepth ? 2 : 1);
+		m_unk0x488 = (unsigned short) surfaceCount;
+		m_unk0x48c = (TEXTURE**) operator new(sizeof(TEXTURE*) * (size_t) textureSlots);
+		for (int t = 0; t < textureSlots; ++t) {
+			m_unk0x48c[t] = 0;
+		}
+		m_unk0x484 = new VID_TEXCOOR[(size_t) m_dotFrameCount]();
+
+		if (p_res->GoNext(0x46525553 /* 'SURF' */)) {
+			p_res->Fail("missing tiled SURF data");
+			return;
+		}
+		const bool paletted = (m_pixelFlag16 & 8) != 0;
+		const bool rgba4444 = (m_pixelFlag16 & 2) != 0 && (m_pixelFlag16 & 1) != 0;
+		std::vector<unsigned char> palette(1024);
+		std::vector<unsigned char> pixels;
+		for (short t = 0; t < surfaceCount; ++t) {
+			short w = 0, h = 0;
+			if (p_res->Read(&w, 2) || p_res->Read(&h, 2) || w <= 0 || h <= 0) {
+				p_res->Fail("invalid tiled texture size");
+				return;
+			}
+			if (paletted) {
+				if (p_res->Read(palette.data(), 768)) {
+					p_res->Fail("truncated tiled palette");
+					return;
+				}
+			}
+			int size = 0;
+			if (p_res->Read(&size, 4) || size < 0) {
+				p_res->Fail("invalid tiled texture size");
+				return;
+			}
+			if (size > 0x4000000) {
+				p_res->Fail("tiled texture exceeds supported bounds");
+				return;
+			}
+			pixels.resize((size_t) size);
+			if (size && p_res->Read(pixels.data(), size)) {
+				p_res->Fail("truncated tiled texture");
+				return;
+			}
+			const int slot = t * (hasDepth ? 2 : 1);
+			const bool compressed = size < w * h * 2;
+			const bool dxt3 = compressed && (m_pixelFlag16 & 2) && (m_pixelFlag16 & 1);
+			const int format = compressed ? 21 : paletted ? 41 : rgba4444 ? 26 : 23;
+			m_unk0x48c[slot] = new TEXTURE(w, h, format, 0);
+			if (!m_unk0x48c[slot]->m_data) {
+				Error(3, "texture", 0);
+				return;
+			}
+			if (paletted && !compressed) {
+				unsigned int quads[256];
+				for (int p = 0; p < 256; ++p) {
+					const unsigned char* src = palette.data() + 3 * p;
+					quads[p] = COLOR(src[0], src[1], src[2]).m_value;
+				}
+				m_unk0x48c[slot]->SetPalette(quads);
+			}
+			int pitch = 0;
+			void* locked = m_unk0x48c[slot]->Lock(&pitch, 0);
+			if (!locked) {
+				Error(0, "texture surface", 0);
+				return;
+			}
+			if (compressed) {
+				DecodeDxt(pixels.data(), w, h, dxt3, (unsigned int*) locked, pitch / 4);
+			}
+			else {
+				const int pixelBytes = paletted ? 1 : 2;
+				const int rowBytes = w * pixelBytes;
+				const int sourceRowBytes = size >= rowBytes * h ? rowBytes : (size >= w ? w : 0);
+				const int rows = sourceRowBytes ? std::min<int>(h, size / sourceRowBytes) : 0;
+				for (int y = 0; y < rows; ++y) {
+					memcpy(
+						(unsigned char*) locked + (size_t) pitch * y,
+						pixels.data() + (size_t) sourceRowBytes * y,
+						std::min<int>(rowBytes, sourceRowBytes)
+					);
+				}
+			}
+			if (hasDepth) {
+				int zsize = 0;
+				if (p_res->Read(&zsize, 4) || zsize < 0 || zsize > 0x4000000) {
+					p_res->Fail("invalid tiled depth size");
+					return;
+				}
+				pixels.resize((size_t) zsize);
+				if (zsize && p_res->Read(pixels.data(), zsize)) {
+					p_res->Fail("truncated tiled depth data");
+					return;
+				}
+				m_unk0x48c[slot + 1] = new TEXTURE(w, h, 80, 2);
+				if (!m_unk0x48c[slot + 1] || !m_unk0x48c[slot + 1]->m_data) {
+					Error(3, "texture z surface", 0);
+					return;
+				}
+				int zpitch = 0;
+				void* zlocked = m_unk0x48c[slot + 1]->Lock(&zpitch, 0);
+				if (zlocked) {
+					const int zrow = w * 2;
+					const int zrows = std::min<int>(h, zsize / std::max(1, zrow));
+					for (int y = 0; y < zrows; ++y) {
+						memcpy((unsigned char*) zlocked + (size_t) zpitch * y, pixels.data() + (size_t) zrow * y, zrow);
+					}
+				}
+			}
+		}
+
+		for (int f = 0; f < m_dotFrameCount; ++f) {
+			const KHON_FRAME& frame = frames[(size_t) f];
+			VID_TEXCOOR& child = m_unk0x484[f];
+			const int surface = frame.m_texture >= 0 && frame.m_texture < surfaceCount ? frame.m_texture : 0;
+			child.m_texture = surface * (hasDepth ? 2 : 1);
+			child.m_offsetX = frame.m_offsetX;
+			child.m_offsetY = frame.m_offsetY;
+			child.m_w = frame.m_width;
+			child.m_h = frame.m_height;
+			child.m_next = 0;
+			TEXTURE* texture = m_unk0x48c[child.m_texture];
+			if (texture) {
+				child.m_x = (int) std::lround(frame.m_u0 * texture->m_width);
+				child.m_y = (int) std::lround(frame.m_v0 * texture->m_height);
+			}
+			else {
+				child.m_x = 0;
+				child.m_y = 0;
+			}
+		}
+		SetLayer();
+		return;
+	}
 
 	QS1_CODER* colorCoder = 0;
 	QS1_CODER* zCoder = 0;
 	if (p_res->GoNext(0x46525553 /* 'SURF' */)) {
-		Error(5,
-			  // STRING: ALIEN 0x482d10
-			  "SURF",
-			  0);
+		Error(
+			5,
+			// STRING: ALIEN 0x482d10
+			"SURF",
+			0
+		);
 	}
 	p_res->Read(&m_unk0x488, 2);
 	if (!(short) m_unk0x488) {
@@ -278,10 +535,12 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 	const unsigned int unpackBytes = 0x40008;
 	void* unpack = operator new(unpackBytes, std::nothrow);
 	if (!unpack) {
-		Error(2,
-			  // STRING: ALIEN 0x482d04
-			  "(unpack)",
-			  0);
+		Error(
+			2,
+			// STRING: ALIEN 0x482d04
+			"(unpack)",
+			0
+		);
 		return;
 	}
 
@@ -335,10 +594,12 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 			m_unk0x48c[i] = new TEXTURE(w, h, format, 0);
 		}
 		if (!m_unk0x48c[i]->m_data) {
-			Error(3,
-				  // STRING: ALIEN 0x482c84
-				  "texture",
-				  0);
+			Error(
+				3,
+				// STRING: ALIEN 0x482c84
+				"texture",
+				0
+			);
 
 			if (colorCoder) {
 				delete colorCoder;
@@ -351,10 +612,12 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 		}
 
 		if (m_pixelFlag16 & 8) {
-			Error(10,
-				  // STRING: ALIEN 0x482cf8
-				  "palette %i",
-				  m_unk0x48c[i]->m_format == 41);
+			Error(
+				10,
+				// STRING: ALIEN 0x482cf8
+				"palette %i",
+				m_unk0x48c[i]->m_format == 41
+			);
 			p_res->Read(palette, 768);
 			if (m_unk0x48c[i]->m_format == 41) {
 				unsigned char quads[1024];
@@ -384,20 +647,24 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 		}
 		int decoded = p_res->ReadPacked(unpack, offset, colorCoder);
 		if (decoded) {
-			Error(5,
-				  // STRING: ALIEN 0x482ce8
-				  "Can't decode",
-				  i);
+			Error(
+				5,
+				// STRING: ALIEN 0x482ce8
+				"Can't decode",
+				i
+			);
 		}
 
 		if ((m_pixelFlag16 & 8) || offset >= 2 * w * h) {
 
 			unsigned char* locked = (unsigned char*) m_unk0x48c[i]->Lock(&pitch, 0);
 			if (!locked) {
-				Error(0,
-					  // STRING: ALIEN 0x482c74
-					  "texture surface",
-					  0);
+				Error(
+					0,
+					// STRING: ALIEN 0x482c74
+					"texture surface",
+					0
+				);
 
 				if (colorCoder) {
 					delete colorCoder;
@@ -445,16 +712,20 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 		}
 		else {
 
-			Error(10,
-				  // STRING: ALIEN 0x482cdc
-				  "Load DXT",
-				  0);
+			Error(
+				10,
+				// STRING: ALIEN 0x482cdc
+				"Load DXT",
+				0
+			);
 			void* locked = m_unk0x48c[i]->Lock(&pitch, 0);
 			if (!locked) {
-				Error(0,
-					  // STRING: ALIEN 0x482cc8
-					  "DXT texture surface",
-					  0);
+				Error(
+					0,
+					// STRING: ALIEN 0x482cc8
+					"DXT texture surface",
+					0
+				);
 			}
 			else {
 				memcpy(locked, unpack, offset);
@@ -474,24 +745,30 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 					if (offset == pitch * h) {
 						int zdec = p_res->ReadPacked(locked, offset, zCoder);
 						if (zdec) {
-							Error(5,
-								  // STRING: ALIEN 0x482c8c
-								  "Can't decode z",
-								  offset - zdec);
+							Error(
+								5,
+								// STRING: ALIEN 0x482c8c
+								"Can't decode z",
+								offset - zdec
+							);
 						}
 					}
 					else {
-						Error(5,
-							  // STRING: ALIEN 0x482c9c
-							  "ZBuffer: invalid size",
-							  offset);
+						Error(
+							5,
+							// STRING: ALIEN 0x482c9c
+							"ZBuffer: invalid size",
+							offset
+						);
 					}
 				}
 				else {
-					Error(0,
-						  // STRING: ALIEN 0x482cb4
-						  "texture z surface",
-						  0);
+					Error(
+						0,
+						// STRING: ALIEN 0x482cb4
+						"texture z surface",
+						0
+					);
 					p_res->m_state = 2;
 					fseek(p_res->m_file, offset, SEEK_CUR);
 				}
@@ -506,18 +783,22 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 	}
 
 	if (p_res->GoNext(0x41544144 /* 'DATA' */)) {
-		Error(5,
-			  // STRING: ALIEN 0x482bb8
-			  "DATA",
-			  0);
+		Error(
+			5,
+			// STRING: ALIEN 0x482bb8
+			"DATA",
+			0
+		);
 	}
 	if (m_pixelFlag16 & 0x10) {
 		p_res->SubLoad((void**) &m_unk0x484, 0);
 		if (!m_unk0x484) {
-			Error(5,
-				  // STRING: ALIEN 0x482c68
-				  "tex_coor",
-				  0);
+			Error(
+				5,
+				// STRING: ALIEN 0x482c68
+				"tex_coor",
+				0
+			);
 		}
 	}
 	else {
@@ -560,6 +841,10 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 // FUNCTION: ALIEN 0x41a730
 void VID_HARDWARE::SetLayer()
 {
+	if (m_pngFrames) {
+		m_layer = 15;
+		return;
+	}
 	if (GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND) {
 
 		if (m_flag & 0x40000000) {
@@ -649,19 +934,32 @@ inline static bool DrawInViewPort(const GRAPH_CORE* p_graph, float p_x, float p_
 		   p_y < p_graph->m_viewYMax;
 }
 
-static int CopyScaledUIZBuffer(GRAPH_CORE* p_graph, const int* p_dst, const int* p_src, TEXTURE* p_texture)
+static bool ScaleTileAxis(int p_anchor, int p_offset, int p_length, float p_scale, int& p_start, int& p_lengthOut)
 {
-	if (GPU_RENDER::Active()) {
-		GPU_TEXTURE::CopyDepthToScreen(p_texture, p_dst, p_src, true);
-		return 0;
+	const double first = p_anchor + double(p_offset) * p_scale;
+	const double last = p_anchor + (double(p_offset) + p_length) * p_scale;
+	constexpr double limit = std::numeric_limits<int>::max() / 4;
+	if (!std::isfinite(first) || !std::isfinite(last) || std::abs(first) > limit || std::abs(last) > limit) {
+		return false;
 	}
+	p_start = (int) std::round(std::min(first, last));
+	p_lengthOut = (int) std::round(std::max(first, last)) - p_start;
+	return p_lengthOut > 0;
+}
+
+static int CopyScaledZBuffer(GRAPH_CORE* p_graph, const int* p_dst, const int* p_src, TEXTURE* p_texture)
+{
 	if (!p_graph->m_zbuffer || !p_texture || !p_texture->m_data) {
 		return 0;
 	}
 	int dstWidth = p_dst[2] - p_dst[0];
 	int dstHeight = p_dst[3] - p_dst[1];
-	int srcWidth = p_src[2] - p_src[0];
-	int srcHeight = p_src[3] - p_src[1];
+	const bool flipX = p_src[0] > p_src[2];
+	const bool flipY = p_src[1] > p_src[3];
+	const int srcLeft = std::min(p_src[0], p_src[2]);
+	const int srcTop = std::min(p_src[1], p_src[3]);
+	const int srcWidth = std::abs(p_src[2] - p_src[0]);
+	const int srcHeight = std::abs(p_src[3] - p_src[1]);
 	if (dstWidth <= 0 || dstHeight <= 0 || srcWidth <= 0 || srcHeight <= 0) {
 		return 0;
 	}
@@ -693,8 +991,11 @@ static int CopyScaledUIZBuffer(GRAPH_CORE* p_graph, const int* p_dst, const int*
 	}
 	sourcePitch /= (int) sizeof(unsigned short);
 	unsigned short* destination = (unsigned short*) p_graph->m_zbuffer;
+	const int64_t stepX = (int64_t(srcWidth) << 16) / dstWidth;
+	const int64_t stepY = (int64_t(srcHeight) << 16) / dstHeight;
 	for (int y = top; y < bottom; ++y) {
-		int sy = p_src[1] + (int) ((((long long) (y - p_dst[1]) * 2 + 1) * srcHeight) / (2 * dstHeight));
+		const int dstRow = flipY ? p_dst[3] - 1 - y : y - p_dst[1];
+		int sy = srcTop + (int) ((stepY * (int64_t(dstRow) * 2 + 1)) >> 17);
 		if (sy < 0) {
 			sy = 0;
 		}
@@ -702,7 +1003,8 @@ static int CopyScaledUIZBuffer(GRAPH_CORE* p_graph, const int* p_dst, const int*
 			sy = p_texture->m_height - 1;
 		}
 		for (int x = left; x < right; ++x) {
-			int sx = p_src[0] + (int) ((((long long) (x - p_dst[0]) * 2 + 1) * srcWidth) / (2 * dstWidth));
+			const int dstColumn = flipX ? p_dst[2] - 1 - x : x - p_dst[0];
+			int sx = srcLeft + (int) ((stepX * (int64_t(dstColumn) * 2 + 1)) >> 17);
 			if (sx < 0) {
 				sx = 0;
 			}
@@ -747,6 +1049,8 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 				int segments = 1;
 				float scaleX = m_gammaR * p_sprite->UIDrawScale();
 				float scaleY = m_gammaG * p_sprite->UIDrawScale();
+				const bool transformTiles = m_pngFrames;
+				const bool scaledTiles = uiSprite || transformTiles;
 
 				if (needEx & 2) {
 					EX_SPRITE_DATA* ex = p_sprite->m_exData;
@@ -762,6 +1066,8 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 					float oz = DrawInterpolate(m_exData->m_unk0x184, ex->m_unk0x1c);
 					zval += (int) oz;
 				}
+				const bool flipX = transformTiles && scaleX < 0.0f;
+				const bool flipY = transformTiles && scaleY < 0.0f;
 				ANGLE quadDir((unsigned char) 0);
 				const bool rotateQuad = (m_flag & 0x20000000) != 0;
 				if (rotateQuad) {
@@ -808,7 +1114,6 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 									   (ex->m_y - ex->m_z - p_sprite->m_y + p_sprite->m_z) * s / segments);
 						zval = (int) ((ex->m_z - p_sprite->Z()) * s / segments + p_sprite->m_z);
 					}
-					uint32_t gpuAnchor = 0;
 
 					const bool independentQuad = GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND ||
 												 (GameDesc->m_layerRules == GAME_LAYERS_ZS1 &&
@@ -820,16 +1125,13 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 						if (!DrawInViewPort(g, (float) baseX, (float) baseY)) {
 							continue;
 						}
-						if (GPU_RENDER::Active()) {
-							gpuAnchor = GPU_TEXTURE::Visibility(baseX, baseY, threshold);
-						}
-						else if (((unsigned short*) g->m_zbuffer)[baseX + baseY * g->m_zpitch] > threshold) {
+						if (((unsigned short*) g->m_zbuffer)[baseX + baseY * g->m_zpitch] > threshold) {
 							continue;
 						}
 					}
 
-					VID_CHILD* child = &m_unk0x484[p_sprite->m_noCadr];
-					while (child) {
+					for (VID_CHILD* child = frameChild; child;
+						 child = child->m_next ? &m_unk0x484[child->m_next] : nullptr) {
 						int clipW = child->m_w;
 						int clipH = child->m_h;
 						int sx;
@@ -838,7 +1140,13 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 						int drawH;
 						int cxOff = child->m_offsetX - m_unk0x2f6 / 2;
 						int cyOff = child->m_offsetY - m_messageLineHeight / 2;
-						if (uiSprite) {
+						if (transformTiles) {
+							if (!ScaleTileAxis(baseX, cxOff, clipW, scaleX, sx, drawW) ||
+								!ScaleTileAxis(baseY, cyOff, clipH, scaleY, sy, drawH)) {
+								continue;
+							}
+						}
+						else if (uiSprite) {
 							int spriteLeft = baseX - ScaledUIBoundary(m_unk0x2f6, scaleX) / 2;
 							int spriteTop = baseY - ScaledUIBoundary(m_messageLineHeight, scaleY) / 2;
 							int childLeft = ScaledUIBoundary(child->m_offsetX, scaleX);
@@ -857,8 +1165,12 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 							drawH = (int) (clipH * scaleY);
 						}
 						const SPRITE_ROTATE::TILE* rotatedTile = 0;
-						if (rotateQuad && !uiSprite && quadDir.m_dir && !(m_pixelFlag16 & 4)) {
-							const int tileSrc[4] = {child->m_x, child->m_y, child->m_x + clipW, child->m_y + clipH};
+						if (rotateQuad && (!uiSprite) && quadDir.m_dir && !(m_pixelFlag16 & 4)) {
+							int tileSrc[4] = {child->m_x, child->m_y, child->m_x + clipW, child->m_y + clipH};
+							if (flipX)
+								std::swap(tileSrc[0], tileSrc[2]);
+							if (flipY)
+								std::swap(tileSrc[1], tileSrc[3]);
 							rotatedTile = SPRITE_ROTATE::Acquire(
 								m_unk0x48c[child->m_texture],
 								tileSrc,
@@ -868,19 +1180,19 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 							);
 						}
 						if (rotatedTile) {
-							const float centreX = cxOff * scaleX + drawW * 0.5f;
-							const float centreY = cyOff * scaleY + drawH * 0.5f;
+							const float centreX = (transformTiles ? sx - baseX : cxOff * scaleX) + drawW * 0.5f;
+							const float centreY = (transformTiles ? sy - baseY : cyOff * scaleY) + drawH * 0.5f;
 							sx = baseX + (int) quadDir.RotateX(centreX, centreY) - rotatedTile->m_width / 2;
 							sy = baseY + (int) quadDir.RotateY(centreX, centreY) - rotatedTile->m_height / 2;
 							drawW = rotatedTile->m_width;
 							drawH = rotatedTile->m_height;
 						}
-						bool childVisible = uiSprite ? drawW > 0 && drawH > 0 && sx + drawW > ViewXMin() &&
-														   sx < ViewXMax() && sy + drawH > ViewYMin() && sy < ViewYMax()
-													 : sx + drawW >= ViewXMin() && sx < ViewXMax() &&
-														   sy + drawH >= ViewYMin() && sy < ViewYMax();
+						const bool childVisible =
+							sx < ViewXMax() && sy < ViewYMax() &&
+							(scaledTiles ? drawW > 0 && drawH > 0 && sx + drawW > ViewXMin() && sy + drawH > ViewYMin()
+										 : sx + drawW >= ViewXMin() && sy + drawH >= ViewYMin());
 						if (childVisible) {
-							if ((m_pixelFlag16 & 4) && !uiSprite) {
+							if ((m_pixelFlag16 & 4) && !scaledTiles) {
 								if (sx + clipW > ViewXMax()) {
 									clipW = ViewXMax() - sx;
 								}
@@ -891,29 +1203,33 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 							int dst[4];
 							dst[0] = sx;
 							dst[1] = sy;
-							dst[2] = sx + ((uiSprite || rotatedTile) ? drawW : (int) (clipW * scaleX));
-							dst[3] = sy + ((uiSprite || rotatedTile) ? drawH : (int) (clipH * scaleY));
-							GPU_TEXTURE::SetPredicate(gpuAnchor);
+							dst[2] = sx + ((scaledTiles || rotatedTile) ? drawW : (int) (clipW * scaleX));
+							dst[3] = sy + ((scaledTiles || rotatedTile) ? drawH : (int) (clipH * scaleY));
 							int src[4];
 							src[0] = rotatedTile ? 0 : child->m_x;
 							src[1] = rotatedTile ? 0 : child->m_y;
 							src[2] = src[0] + (rotatedTile ? rotatedTile->m_width : clipW);
 							src[3] = src[1] + (rotatedTile ? rotatedTile->m_height : clipH);
+							if (!rotatedTile) {
+								if (flipX)
+									std::swap(src[0], src[2]);
+								if (flipY)
+									std::swap(src[1], src[3]);
+							}
 							TEXTURE* childTexture = rotatedTile ? rotatedTile->m_texture : m_unk0x48c[child->m_texture];
-
-							int zfunc;
+							if (!childTexture)
+								continue;
 							if (m_pixelFlag16 & 4) {
-								zfunc = uiSprite ? CopyScaledUIZBuffer((GRAPH_CORE*) Graph,
-																	   dst,
-																	   src,
-																	   m_unk0x48c[child->m_texture + 1])
-												 : ((GRAPH_CORE*) Graph)
-													   ->CopyToZBuffer(dst, src, m_unk0x48c[child->m_texture + 1]);
+								TEXTURE* depthTexture = m_unk0x48c[child->m_texture + 1];
+								const int zfunc = scaledTiles ? CopyScaledZBuffer(graph, dst, src, depthTexture)
+															  : graph->CopyToZBuffer(dst, src, depthTexture);
 								if (zfunc) {
-									Error(1,
-										  // STRING: ALIEN 0x482d18
-										  "zbuffer",
-										  zfunc);
+									Error(
+										1,
+										// STRING: ALIEN 0x482d18
+										"zbuffer",
+										zfunc
+									);
 								}
 							}
 
@@ -926,7 +1242,7 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 								z1 = z2 = 0.99999988f;
 								((GRAPH_CORE*) Graph)->SetRenderState(D3DRS_ZFUNC, 8);
 							}
-							else if (m_unk0x24 > m_footprintHeight) {
+							else if (double(m_unk0x24) > double(m_footprintHeight)) {
 								float d = clipH * 0.00012207031f;
 								z2 = z1 - d;
 								z1 = d + z1;
@@ -954,29 +1270,28 @@ int VID_HARDWARE::Draw(SPRITE* p_sprite)
 
 							if (m_flag & 0x800) {
 								GAMMA composited;
-								composited.Add(GAMMA(GAMMA::RAW_COPY, m_colorSub, m_colorAdd),
-											   GAMMA(GAMMA::RAW_COPY, p_sprite->GetGamma()));
+								composited.Add(
+									GAMMA(GAMMA::RAW_COPY, m_colorSub, m_colorAdd),
+									GAMMA(GAMMA::RAW_COPY, p_sprite->GetGamma())
+								);
 								childTexture->Draw_z(z1, std::bit_cast<int>(z2), dst, src, &composited);
 							}
 							else {
 								int graphNeg = ((GRAPH_CORE*) Graph)->m_gammaSet.m_a;
 								int graphPos = ((GRAPH_CORE*) Graph)->m_gammaSet.m_b;
 								GAMMA composited;
-								composited.Add(GAMMA(GAMMA::RAW_COPY, m_colorSub, m_colorAdd),
-											   GAMMA(GAMMA::RAW_COPY, p_sprite->GetGamma()));
+								composited.Add(
+									GAMMA(GAMMA::RAW_COPY, m_colorSub, m_colorAdd),
+									GAMMA(GAMMA::RAW_COPY, p_sprite->GetGamma())
+								);
 								GAMMA withGraph;
-								withGraph.Add(composited, GAMMA(GAMMA::RAW_COPY, graphNeg, graphPos));
+								if (graph->m_mapBaseGamma)
+									withGraph = composited;
+								else
+									withGraph.Add(composited, GAMMA(GAMMA::RAW_COPY, graphNeg, graphPos));
 								childTexture->Draw_z(z1, std::bit_cast<int>(z2), dst, src, &withGraph);
 							}
-							GPU_TEXTURE::SetPredicate(0);
 						}
-						if (!child->m_next) {
-							break;
-						}
-						child = &m_unk0x484[child->m_next];
-					}
-					if (gpuAnchor) {
-						GPU_RENDER::Release(gpuAnchor);
 					}
 				}
 				if (uiSprite) {

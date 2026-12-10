@@ -1,5 +1,6 @@
 #include "logic/list_logicstack.h"
 
+#include "game/game_descriptor.h"
 #include "util/myerror.h"
 
 #include <stdio.h>
@@ -95,11 +96,10 @@ void LIST_LOGICSTACK::Insert(LOGICSTACK p_item)
 // FUNCTION: ALIEN 0x439fd0
 intptr_t LIST_LOGICSTACK::PopObject()
 {
-	LOGICSTACK* top = &((LOGICSTACK*) m_data)[m_n];
-	if (top[-1].m_num && !(top[-1].m_type & 0x10)) {
+	LOGICSTACK* e = Pop();
+	if (e->m_num && !(e->m_type & 0x10)) {
 		MYERROR::Error(Error, "LOGIC", 10, "this variable is not unit", 0);
 	}
-	LOGICSTACK* e = &((LOGICSTACK*) m_data)[--m_n];
 	if (e->m_type & 1) {
 		const char* str = e->m_str.m_str;
 		if (str[1] != 'x') {

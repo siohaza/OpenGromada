@@ -470,12 +470,15 @@ decomp_intptr ENGINE::Action(int p_cmd, decomp_intptr p_a, decomp_intptr p_b, de
 		UNIT::Action(p_cmd, p_a, p_b, p_c);
 		STREAM* stream = (STREAM*) p_a;
 		auto* resource = dynamic_cast<RESOURCE*>(stream);
-		if ((resource && !resource->Good()) || Map->m_logic.m_runtimeFault || m_curDotRef.Write(stream) || m_lastDotRef.Write(stream)) {
+		if ((resource && !resource->Good()) || Map->m_logic.m_runtimeFault || m_curDotRef.Write(stream) ||
+			m_lastDotRef.Write(stream)) {
 			return 0;
 		}
 		if (Map->m_saveSpriteIds.Write(stream, m_prevEngine) || Map->m_saveSpriteIds.Write(stream, m_nextEngine)) {
-			if (resource) resource->Fail("cannot write train linkage");
-			else Map->m_logic.RuntimeError("cannot write train linkage");
+			if (resource)
+				resource->Fail("cannot write train linkage");
+			else
+				Map->m_logic.RuntimeError("cannot write train linkage");
 		}
 		return 0;
 	}
@@ -497,11 +500,12 @@ decomp_intptr ENGINE::Action(int p_cmd, decomp_intptr p_a, decomp_intptr p_b, de
 			if ((resource && !resource->Good()) || Map->m_logic.m_runtimeFault) {
 				return 0;
 			}
-			if (previous == (SPRITE*) -1 || next == (SPRITE*) -1 ||
-				(previous && !dynamic_cast<ENGINE*>(previous)) || (next && !dynamic_cast<ENGINE*>(next)) ||
-				previous == this || next == this) {
-				if (resource) resource->Fail("invalid train linkage reference");
-				else Map->m_logic.RuntimeError("invalid train linkage reference");
+			if (previous == (SPRITE*) -1 || next == (SPRITE*) -1 || (previous && !dynamic_cast<ENGINE*>(previous)) ||
+				(next && !dynamic_cast<ENGINE*>(next)) || previous == this || next == this) {
+				if (resource)
+					resource->Fail("invalid train linkage reference");
+				else
+					Map->m_logic.RuntimeError("invalid train linkage reference");
 				return 0;
 			}
 			m_curDotRef = current;

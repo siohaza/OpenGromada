@@ -1,8 +1,6 @@
 #include "video/vid_mesh.h"
 
 #include "game/map.h"
-#include "gfx/gpu_backend.h"
-#include "gfx/gpu_texture.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
 #include "gfx/texture.h"
@@ -14,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 struct VID_MESH::FRAME_SET {
@@ -75,10 +74,6 @@ void VID_MESH::SetLayer()
 void VID_MESH::Load(RESOURCE* p_res)
 {
 
-
-
-
-
 	unsigned int format = 0;
 	if (p_res->ReadWords(&format, 4) || !p_res->RequireEnd()) {
 		return;
@@ -87,7 +82,7 @@ void VID_MESH::Load(RESOURCE* p_res)
 		p_res->Fail("unsupported legacy mesh pixel format");
 		return;
 	}
-	if (m_dotFrameCount <= 0 || p_res->GoBegin(0x41544144  )) {
+	if (m_dotFrameCount <= 0 || p_res->GoBegin(0x41544144)) {
 		p_res->Fail("missing legacy mesh frames");
 		return;
 	}
@@ -173,9 +168,8 @@ int VID_MESH::Draw(SPRITE* p_sprite)
 		if (!DrawMeshInViewPort(graph, (float) anchorX, (float) anchorY)) {
 			return 0;
 		}
-		if (!GPU_RENDER::Active() &&
-			(!graph->m_zbuffer || graph->m_zpitch < (int) graph->m_width ||
-			 ((unsigned short*) graph->m_zbuffer)[anchorX + anchorY * graph->m_zpitch] > anchorThreshold)) {
+		if (!graph->m_zbuffer || graph->m_zpitch < (int) graph->m_width ||
+			((unsigned short*) graph->m_zbuffer)[anchorX + anchorY * graph->m_zpitch] > anchorThreshold) {
 			return 0;
 		}
 	}
@@ -209,7 +203,6 @@ int VID_MESH::Draw(SPRITE* p_sprite)
 		}
 	}
 
-
 	const double bounds[] =
 		{x + frame.m_left * scaleX, y + frame.m_top * scaleY, x + frame.m_right * scaleX, y + frame.m_bottom * scaleY};
 	for (double value : bounds) {
@@ -218,8 +211,8 @@ int VID_MESH::Draw(SPRITE* p_sprite)
 			return 0;
 		}
 	}
-	const int dst[] = {int(bounds[0]), int(bounds[1]), int(bounds[2]), int(bounds[3])};
-	const int src[] = {0, 0, frame.m_texture->m_width, frame.m_texture->m_height};
+	int dst[] = {int(bounds[0]), int(bounds[1]), int(bounds[2]), int(bounds[3])};
+	int src[] = {0, 0, frame.m_texture->m_width, frame.m_texture->m_height};
 
 	graph->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
 	graph->SetAlphaBlend(D3DBLEND_SRCALPHA, D3DBLEND_INVSRCALPHA);
@@ -232,13 +225,6 @@ int VID_MESH::Draw(SPRITE* p_sprite)
 		drawGamma = &withScreen;
 	}
 
-	const uint32_t gpuAnchor =
-		depthGate && GPU_RENDER::Active() ? GPU_TEXTURE::Visibility(anchorX, anchorY, anchorThreshold) : 0;
-	GPU_TEXTURE::SetPredicate(gpuAnchor);
 	frame.m_texture->Draw_z(0.99999988f, 0, dst, src, drawGamma);
-	GPU_TEXTURE::SetPredicate(0);
-	if (gpuAnchor) {
-		GPU_RENDER::Release(gpuAnchor);
-	}
 	return 0;
 }

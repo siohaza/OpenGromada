@@ -1,18 +1,19 @@
 #include "platform/render.h"
 
 #include "game/settings.h"
-#include "gfx/gpu_backend.h"
+#include "gfx/cp1251_font8.h"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string>
+#include <unordered_map>
 
 static SDL_Window* s_window;
 static SDL_Renderer* s_renderer;
-static SDL_GPUDevice* s_device;
 static SDL_Texture* s_texture;
 static SDL_Texture* s_movieTexture;
 static int s_movieWidth, s_movieHeight;
@@ -41,10 +42,6 @@ static bool RenderFailure(const char* p_operation, const char* p_detail = nullpt
 
 static std::string CurrentRenderError()
 {
-	const char* gpuError = s_device ? GPU_RENDER::Error() : nullptr;
-	if (gpuError && *gpuError) {
-		return gpuError;
-	}
 	const char* error = SDL_GetError();
 	return error && *error ? error : "Renderer initialization failed";
 }
@@ -151,10 +148,73 @@ struct DEBUG_TEXT {
 };
 
 enum {
-	DEBUG_TEXT_MAX = 64
+	DEBUG_TEXT_MAX = 64,
+	DEBUG_FONT_CELL = 8
 };
 static DEBUG_TEXT s_debugText[DEBUG_TEXT_MAX];
 static int s_debugTextCount;
+static std::unordered_map<std::string, SDL_Texture*> s_debugTextCache;
+
+static void DebugTextClearCache()
+{
+	for (auto& entry : s_debugTextCache) {
+		SDL_DestroyTexture(entry.second);
+	}
+	s_debugTextCache.clear();
+}
+
+static SDL_Texture* DebugTextTexture(const char* p_text, unsigned int p_color)
+{
+	if (!s_renderer || !p_text || !*p_text) {
+		return nullptr;
+	}
+	std::string key(p_text);
+	key += '\x1f';
+	key.append(reinterpret_cast<const char*>(&p_color), sizeof(p_color));
+	auto found = s_debugTextCache.find(key);
+	if (found != s_debugTextCache.end()) {
+		return found->second;
+	}
+	if (s_debugTextCache.size() >= 256) {
+		DebugTextClearCache();
+	}
+
+	const int length = (int) SDL_strlen(p_text);
+	SDL_Surface* surface = SDL_CreateSurface(length * DEBUG_FONT_CELL, DEBUG_FONT_CELL, SDL_PIXELFORMAT_ARGB8888);
+	if (!surface) {
+		return nullptr;
+	}
+	const unsigned int pixel = SDL_MapSurfaceRGBA(
+		surface,
+		(p_color >> 16) & 0xff,
+		(p_color >> 8) & 0xff,
+		p_color & 0xff,
+		(p_color >> 24) & 0xff
+	);
+	auto* pixels = static_cast<unsigned int*>(surface->pixels);
+	const int pitch = surface->pitch / (int) sizeof(unsigned int);
+	for (int i = 0; i < length; ++i) {
+		const unsigned char glyph = (unsigned char) p_text[i];
+		if (glyph < 0x20)
+			continue;
+		const unsigned char* rows = kCp1251Font8[glyph - 0x20];
+		for (int y = 0; y < DEBUG_FONT_CELL; ++y) {
+			for (int x = 0; x < DEBUG_FONT_CELL; ++x) {
+				if (rows[y] & (1u << (7 - x))) {
+					pixels[y * pitch + i * DEBUG_FONT_CELL + x] = pixel;
+				}
+			}
+		}
+	}
+	SDL_Texture* texture = SDL_CreateTextureFromSurface(s_renderer, surface);
+	SDL_DestroySurface(surface);
+	if (!texture) {
+		return nullptr;
+	}
+	SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+	s_debugTextCache.emplace(key, texture);
+	return texture;
+}
 
 static SDL_Texture* CreateTexture(int p_width, int p_height)
 {
@@ -174,42 +234,33 @@ static SDL_Texture* CreateTexture(int p_width, int p_height)
 
 static int ReplaceLogicalTargets(int p_width, int p_height)
 {
-	if (!s_renderer || p_width <= 0 || p_height <= 0 || (size_t) p_width > SIZE_MAX / (size_t) p_height ||
-		(size_t) p_width * (size_t) p_height > SIZE_MAX / sizeof(unsigned int)) {
+	if (p_width <= 0 || p_height <= 0 || p_width > INT_MAX / (int) sizeof(*s_pixels) ||
+		(size_t) p_width > SIZE_MAX / sizeof(*s_pixels) / (size_t) p_height) {
+		SDL_SetError("Invalid logical render dimensions");
 		return 1;
 	}
-	SDL_Texture* texture = s_device ? nullptr : CreateTexture(p_width, p_height);
-	if (!s_device && !texture) {
+	SDL_Texture* texture = CreateTexture(p_width, p_height);
+	if (!texture) {
 		return 1;
 	}
 
-	unsigned int* pixels =
-		s_device ? nullptr : (unsigned int*) calloc((size_t) p_width * p_height, sizeof(unsigned int));
-	if (!s_device && !pixels) {
+	unsigned int* pixels = (unsigned int*) calloc((size_t) p_width * p_height, sizeof(*s_pixels));
+	if (!pixels) {
 		SDL_DestroyTexture(texture);
 		SDL_OutOfMemory();
 		return 1;
 	}
 	if (!SDL_SetRenderLogicalPresentation(s_renderer, p_width, p_height, SDL_LOGICAL_PRESENTATION_STRETCH)) {
-		free(pixels);
-		SDL_DestroyTexture(texture);
-		return 1;
-	}
-	if (s_device && !(GPU_RENDER::Active() ? GPU_RENDER::Resize(p_width, p_height)
-										   : GPU_RENDER::Open(s_renderer, p_width, p_height))) {
 		const std::string error = CurrentRenderError();
-		if (s_width > 0 && s_height > 0) {
+		if (s_texture) {
 			SDL_SetRenderLogicalPresentation(s_renderer, s_width, s_height, SDL_LOGICAL_PRESENTATION_STRETCH);
 		}
+		free(pixels);
 		SDL_DestroyTexture(texture);
 		SDL_SetError("%s", error.c_str());
 		return 1;
 	}
-	if (s_device) {
-		texture = GPU_RENDER::OutputTexture(false);
-	}
-
-	if (s_texture && !s_device) {
+	if (s_texture) {
 		SDL_DestroyTexture(s_texture);
 	}
 	free(s_pixels);
@@ -223,43 +274,44 @@ static int ReplaceLogicalTargets(int p_width, int p_height)
 	return 0;
 }
 
-static int OpenRenderer(const char* p_title,
-						int p_outputWidth,
-						int p_outputHeight,
-						int p_frameWidth,
-						int p_frameHeight,
-						int p_fullscreen,
-						int p_fitAutomaticWindow,
-						unsigned int p_display,
-						bool p_gpu)
+static bool IsSoftwareRenderer()
+{
+	return SDL_strcmp(Platform_RenderDriverName(), "software") == 0;
+}
+
+static int OpenRenderer(
+	const char* p_title,
+	int p_outputWidth,
+	int p_outputHeight,
+	int p_frameWidth,
+	int p_frameHeight,
+	int p_fullscreen,
+	int p_fitAutomaticWindow,
+	unsigned int p_display,
+	bool p_gpu
+)
 {
 	SDL_WindowFlags flags = p_fullscreen ? SDL_WINDOW_FULLSCREEN : 0;
 	s_window = SDL_CreateWindow(p_title, p_outputWidth, p_outputHeight, flags);
 	if (!s_window) {
 		return 1;
 	}
-	if (p_gpu) {
-		s_device =
-			SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_MSL,
-								false,
-								Settings_GPUDriver());
-		if (!s_device) {
-			return 1;
-		}
-		s_renderer = SDL_CreateGPURenderer(s_device, s_window);
-	}
-	else {
-		s_renderer = SDL_CreateRenderer(s_window, "software");
-	}
+	s_renderer = SDL_CreateRenderer(s_window, p_gpu ? Settings_GPUDriver() : "software");
 	if (!s_renderer) {
+		return 1;
+	}
+	if (Settings_Renderer() == SETTINGS_RENDERER_GPU && IsSoftwareRenderer()) {
+		SDL_SetError("SDL selected the software renderer but accelerated presentation is required");
 		return 1;
 	}
 	SetPortableWindowIcon();
 	s_fitAutomaticWindow = p_fitAutomaticWindow != 0;
 	if (p_display) {
-		SDL_SetWindowPosition(s_window,
-							  SDL_WINDOWPOS_CENTERED_DISPLAY(p_display),
-							  SDL_WINDOWPOS_CENTERED_DISPLAY(p_display));
+		SDL_SetWindowPosition(
+			s_window,
+			SDL_WINDOWPOS_CENTERED_DISPLAY(p_display),
+			SDL_WINDOWPOS_CENTERED_DISPLAY(p_display)
+		);
 		SDL_SyncWindow(s_window);
 	}
 	if (s_fitAutomaticWindow) {
@@ -274,14 +326,16 @@ static int OpenRenderer(const char* p_title,
 	return 0;
 }
 
-int Platform_RenderOpen(const char* p_title,
-						int p_outputWidth,
-						int p_outputHeight,
-						int p_frameWidth,
-						int p_frameHeight,
-						int p_fullscreen,
-						int p_fitAutomaticWindow,
-						unsigned int p_display)
+int Platform_RenderOpen(
+	const char* p_title,
+	int p_outputWidth,
+	int p_outputHeight,
+	int p_frameWidth,
+	int p_frameHeight,
+	int p_fullscreen,
+	int p_fitAutomaticWindow,
+	unsigned int p_display
+)
 {
 	if (s_window) {
 		return s_failed ? 1 : 0;
@@ -299,15 +353,17 @@ int Platform_RenderOpen(const char* p_title,
 	}
 	const bool gpu = Settings_Renderer() != SETTINGS_RENDERER_SOFTWARE;
 	std::string fallback;
-	if (OpenRenderer(p_title,
-					 p_outputWidth,
-					 p_outputHeight,
-					 p_frameWidth,
-					 p_frameHeight,
-					 p_fullscreen,
-					 p_fitAutomaticWindow,
-					 p_display,
-					 gpu)) {
+	if (OpenRenderer(
+			p_title,
+			p_outputWidth,
+			p_outputHeight,
+			p_frameWidth,
+			p_frameHeight,
+			p_fullscreen,
+			p_fitAutomaticWindow,
+			p_display,
+			gpu
+		)) {
 		const std::string error = CurrentRenderError();
 		Platform_RenderClose();
 		if (!gpu || Settings_Renderer() == SETTINGS_RENDERER_GPU) {
@@ -315,37 +371,46 @@ int Platform_RenderOpen(const char* p_title,
 			return 1;
 		}
 		fallback = error;
-		SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,
-					"GPU renderer unavailable; falling back to software: %s",
-					fallback.c_str());
+		SDL_LogWarn(
+			SDL_LOG_CATEGORY_RENDER,
+			"GPU renderer unavailable; falling back to software: %s",
+			fallback.c_str()
+		);
 		SDL_ClearError();
-		if (OpenRenderer(p_title,
-						 p_outputWidth,
-						 p_outputHeight,
-						 p_frameWidth,
-						 p_frameHeight,
-						 p_fullscreen,
-						 p_fitAutomaticWindow,
-						 p_display,
-						 false)) {
+		if (OpenRenderer(
+				p_title,
+				p_outputWidth,
+				p_outputHeight,
+				p_frameWidth,
+				p_frameHeight,
+				p_fullscreen,
+				p_fitAutomaticWindow,
+				p_display,
+				false
+			)) {
 			const std::string softwareError = CurrentRenderError();
 			Platform_RenderClose();
 			RenderFailure("Software renderer fallback failed", softwareError.c_str());
 			return 1;
 		}
 	}
+	else if (gpu && IsSoftwareRenderer()) {
+		fallback = "SDL selected software";
+	}
 	int outputWidth = 0, outputHeight = 0;
 	Platform_RenderOutputSize(&outputWidth, &outputHeight);
-	SDL_Log("Renderer selected: %s; driver=%s; requested=%s; logical=%dx%d; output=%dx%d%s%s",
-			Platform_RenderBackendName(),
-			Platform_RenderDriverName(),
-			Settings_RendererName(),
-			s_width,
-			s_height,
-			outputWidth,
-			outputHeight,
-			fallback.empty() ? "" : "; fallback=",
-			fallback.c_str());
+	SDL_Log(
+		"Renderer selected: %s; driver=%s; requested=%s; logical=%dx%d; output=%dx%d%s%s",
+		Platform_RenderBackendName(),
+		Platform_RenderDriverName(),
+		Settings_RendererName(),
+		s_width,
+		s_height,
+		outputWidth,
+		outputHeight,
+		fallback.empty() ? "" : "; fallback=",
+		fallback.c_str()
+	);
 	return 0;
 }
 
@@ -359,8 +424,8 @@ void Platform_RenderClose()
 	if (s_renderer) {
 		SDL_FlushRenderer(s_renderer);
 	}
-	GPU_RENDER::Close();
-	if (s_texture && !s_device) {
+	DebugTextClearCache();
+	if (s_texture) {
 		SDL_DestroyTexture(s_texture);
 	}
 	s_texture = 0;
@@ -369,10 +434,6 @@ void Platform_RenderClose()
 	if (s_renderer) {
 		SDL_DestroyRenderer(s_renderer);
 		s_renderer = 0;
-	}
-	if (s_device) {
-		SDL_DestroyGPUDevice(s_device);
-		s_device = nullptr;
 	}
 	if (s_window) {
 		SDL_DestroyWindow(s_window);
@@ -406,7 +467,7 @@ int Platform_RenderHeight()
 
 int Platform_RenderResizeLogical(int p_width, int p_height)
 {
-	if (s_failed || !s_window || !s_renderer || (!s_device && !s_pixels)) {
+	if (s_failed || !s_renderer || !s_pixels) {
 		return 1;
 	}
 	if (p_width == s_width && p_height == s_height) {
@@ -415,12 +476,16 @@ int Platform_RenderResizeLogical(int p_width, int p_height)
 	return ReplaceLogicalTargets(p_width, p_height);
 }
 
+static bool UploadFrame(SDL_Texture* p_texture)
+{
+	return SDL_UpdateTexture(p_texture, nullptr, s_pixels, s_width * (int) sizeof(*s_pixels));
+}
+
 void Platform_RenderPresent()
 {
 	if (s_failed || !s_renderer || !s_texture) {
 		return;
 	}
-
 	static int s_profile = -1;
 	if (s_profile < 0) {
 		const char* env = SDL_getenv("ALIEN_FRAME_PROFILE");
@@ -433,15 +498,8 @@ void Platform_RenderPresent()
 		s_gameNs += t0 - s_lastPresentNs;
 	}
 
-	if (s_device) {
-		s_texture = GPU_RENDER::OutputTexture();
-		if (!s_texture) {
-			RenderFailure("GPU output export failed", GPU_RENDER::Error());
-			return;
-		}
-	}
-	else if (!SDL_UpdateTexture(s_texture, 0, s_pixels, s_width * (int) sizeof(unsigned int))) {
-		RenderFailure("Software frame upload failed");
+	if (!UploadFrame(s_texture)) {
+		RenderFailure("Frame upload failed");
 		return;
 	}
 	Uint64 t1 = s_profile ? SDL_GetTicksNS() : 0;
@@ -454,23 +512,38 @@ void Platform_RenderPresent()
 
 	for (int i = 0; i < s_debugTextCount; ++i) {
 		const DEBUG_TEXT& t = s_debugText[i];
-		float scale = (float) t.m_height / (float) SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE;
+		SDL_Texture* textTexture = DebugTextTexture(t.m_text, t.m_color);
+		if (!textTexture) {
+			continue;
+		}
+		float scale = (float) t.m_height / (float) DEBUG_FONT_CELL;
 		if (scale < 1.0f) {
 			scale = 1.0f;
 		}
-		if (!SDL_SetRenderScale(s_renderer, scale, scale) ||
-			!SDL_SetRenderDrawColor(s_renderer,
-									(t.m_color >> 16) & 0xff,
-									(t.m_color >> 8) & 0xff,
-									t.m_color & 0xff,
-									(t.m_color >> 24) & 0xff) ||
-			!SDL_RenderDebugText(s_renderer, t.m_x / scale, t.m_y / scale, t.m_text)) {
-			SDL_SetRenderScale(s_renderer, 1.0f, 1.0f);
+		const float width = (float) SDL_strlen(t.m_text) * (float) DEBUG_FONT_CELL;
+		float sourceX = 0.0f;
+		float visibleWidth = width;
+		float destinationX = t.m_x;
+		if (destinationX < 0.0f) {
+			sourceX = -destinationX;
+			visibleWidth = width - sourceX;
+			destinationX = 0.0f;
+		}
+		if (visibleWidth <= 0.0f) {
+			continue;
+		}
+		const SDL_FRect source = {sourceX, 0.0f, visibleWidth, (float) DEBUG_FONT_CELL};
+		const SDL_FRect destination = {
+			destinationX,
+			t.m_y,
+			visibleWidth * scale,
+			(float) DEBUG_FONT_CELL * scale,
+		};
+		if (!SDL_RenderTexture(s_renderer, textTexture, &source, &destination)) {
 			RenderFailure("Debug text presentation failed");
 			return;
 		}
 	}
-	SDL_SetRenderScale(s_renderer, 1.0f, 1.0f);
 	s_debugTextCount = 0;
 
 	static int s_dump = -1;
@@ -483,19 +556,8 @@ void Platform_RenderPresent()
 		++s_dumpFrame;
 		if (s_dumpFrame % 300 == 0) {
 			SDL_Surface* shot =
-				s_device ? SDL_CreateSurface(s_width, s_height, SDL_PIXELFORMAT_XRGB8888)
-						 : SDL_CreateSurfaceFrom(s_width, s_height, SDL_PIXELFORMAT_XRGB8888, s_pixels, s_width * 4);
+				SDL_CreateSurfaceFrom(s_width, s_height, SDL_PIXELFORMAT_XRGB8888, s_pixels, s_width * 4);
 			if (shot) {
-				if (s_device && !GPU_RENDER::ReadColor(0,
-													   0,
-													   s_width,
-													   s_height,
-													   static_cast<uint32_t*>(shot->pixels),
-													   shot->pitch / 4)) {
-					SDL_DestroySurface(shot);
-					RenderFailure("GPU frame capture failed", GPU_RENDER::Error());
-					return;
-				}
 				char path[512];
 				SDL_snprintf(path, sizeof(path), "%s/frame%04d.bmp", SDL_getenv("ALIEN_FRAME_DUMP"), s_dumpFrame);
 				SDL_SaveBMP(shot, path);
@@ -517,15 +579,16 @@ void Platform_RenderPresent()
 		s_presentNs += t3 - t2;
 		s_lastPresentNs = t3;
 		if (++s_frames >= 120) {
-			SDL_Log("frame profile [%s]: game+draw %.1fms, upload/submit %.1fms, composition/capture %.1fms, present "
-					"%.1fms (%dx%d)",
-					Platform_RenderBackendName(),
-					(double) s_gameNs / s_frames * 1e-6,
-					(double) s_updateNs / s_frames * 1e-6,
-					(double) s_drawNs / s_frames * 1e-6,
-					(double) s_presentNs / s_frames * 1e-6,
-					s_width,
-					s_height);
+			SDL_Log(
+				"frame profile [%s]: game+draw %.1fms, upload %.1fms, composition/capture %.1fms, present " "%.1fms (%dx%d)",
+				Platform_RenderBackendName(),
+				(double) s_gameNs / s_frames * 1e-6,
+				(double) s_updateNs / s_frames * 1e-6,
+				(double) s_drawNs / s_frames * 1e-6,
+				(double) s_presentNs / s_frames * 1e-6,
+				s_width,
+				s_height
+			);
 			s_frames = 0;
 			s_gameNs = s_updateNs = s_drawNs = s_presentNs = 0;
 		}
@@ -534,12 +597,6 @@ void Platform_RenderPresent()
 
 bool Platform_RenderFailed()
 {
-	if (!s_failed && s_device) {
-		const char* error = GPU_RENDER::Error();
-		if (error && *error) {
-			RenderFailure("GPU rendering failed", error);
-		}
-	}
 	return s_failed;
 }
 
@@ -550,21 +607,24 @@ const char* Platform_RenderError()
 
 const char* Platform_RenderBackendName()
 {
-	return !s_renderer ? "none" : s_device ? "gpu" : "software";
+	if (!s_renderer) {
+		return "none";
+	}
+	return IsSoftwareRenderer() ? "software" : "gpu";
 }
 
 const char* Platform_RenderDriverName()
 {
-	const char* name = s_device     ? SDL_GetGPUDeviceDriver(s_device)
-					   : s_renderer ? SDL_GetRendererName(s_renderer)
-									: nullptr;
+	const char* name = s_renderer ? SDL_GetRendererName(s_renderer) : nullptr;
 	return name ? name : "none";
 }
 
 void Platform_RenderCloseMovie()
 {
-	SDL_DestroyTexture(s_movieTexture);
-	s_movieTexture = nullptr;
+	if (s_movieTexture) {
+		SDL_DestroyTexture(s_movieTexture);
+		s_movieTexture = nullptr;
+	}
 	s_movieWidth = s_movieHeight = 0;
 }
 
@@ -626,14 +686,12 @@ bool Platform_RenderPresentMovie(const unsigned int* p_pixels, int p_width, int 
 int Platform_RenderHandleDeviceReset()
 {
 	Platform_RenderCloseMovie();
-	const bool hadPresented = s_hasPresented;
-	s_hasPresented = false;
-	if (s_failed || !s_renderer || (!s_device && !s_pixels) || s_width <= 0 || s_height <= 0) {
+	if (s_failed || !s_renderer || !s_texture || !s_pixels) {
 		RenderFailure("Renderer reset cannot recover invalid targets");
 		return 1;
 	}
-	SDL_Texture* texture = s_device ? nullptr : CreateTexture(s_width, s_height);
-	if (!s_device && !texture) {
+	SDL_Texture* texture = CreateTexture(s_width, s_height);
+	if (!texture) {
 		RenderFailure("Renderer reset target allocation failed");
 		return 1;
 	}
@@ -642,26 +700,22 @@ int Platform_RenderHandleDeviceReset()
 		RenderFailure("Renderer reset logical presentation failed");
 		return 1;
 	}
-	if (s_device && !GPU_RENDER::Recreate()) {
+	if (s_hasPresented && !UploadFrame(texture)) {
 		SDL_DestroyTexture(texture);
-		RenderFailure("GPU renderer reset failed", GPU_RENDER::Error());
+		RenderFailure("Renderer reset frame upload failed");
 		return 1;
 	}
-	if (s_device) {
-		texture = GPU_RENDER::OutputTexture(false);
-		s_hasPresented = hadPresented;
-	}
-	if (s_texture && !s_device) {
-		SDL_DestroyTexture(s_texture);
-	}
+	SDL_DestroyTexture(s_texture);
 	s_texture = texture;
 	return 0;
 }
 
 void Platform_RenderHandleDeviceLoss()
 {
-	RenderFailure("Graphics device was lost and cannot be recovered",
-				  "Restart the engine after restoring the graphics device");
+	RenderFailure(
+		"Graphics device was lost and cannot be recovered",
+		"Restart the engine after restoring the graphics device"
+	);
 }
 
 void Platform_RenderSetFullscreen(int p_fullscreen)
@@ -675,10 +729,12 @@ void Platform_RenderSetVSync(int p_vsync)
 {
 	if (s_renderer) {
 		if (!SDL_SetRenderVSync(s_renderer, p_vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED)) {
-			SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,
-						"Renderer vsync request %i was not applied: %s",
-						p_vsync,
-						SDL_GetError());
+			SDL_LogWarn(
+				SDL_LOG_CATEGORY_RENDER,
+				"Renderer vsync request %i was not applied: %s",
+				p_vsync,
+				SDL_GetError()
+			);
 		}
 		int applied = 0;
 		if (SDL_GetRenderVSync(s_renderer, &applied)) {

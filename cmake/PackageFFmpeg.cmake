@@ -1,8 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 function(ffmpeg_command output)
-    execute_process(COMMAND ${ARGN} RESULT_VARIABLE status OUTPUT_VARIABLE stdout
-        ERROR_VARIABLE stderr TIMEOUT 120)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 120)
     if(NOT "${status}" STREQUAL "0")
         message(FATAL_ERROR "FFmpeg packaging command failed (${status}): ${ARGN}\n${stdout}${stderr}")
     endif()
@@ -95,7 +94,21 @@ function(ffmpeg_copy_source source destination)
         message(FATAL_ERROR "Source copy root must not be a symlink: ${source}")
     endif()
     if(CMAKE_HOST_UNIX)
-        ffmpeg_command(special find "${source}" ! -type f ! -type d ! -type l -print)
+        ffmpeg_command(
+            special
+            find
+            "${source}"
+            !
+            -type
+            f
+            !
+            -type
+            d
+            !
+            -type
+            l
+            -print
+        )
         if(NOT special STREQUAL "")
             message(FATAL_ERROR "Special file in corresponding source: ${special}")
         endif()
@@ -156,11 +169,13 @@ ffmpeg_inside("${vcpkg}" "${package}" vcpkg_in_package)
 ffmpeg_inside("${project}" "${package}" project_in_package)
 ffmpeg_inside("${package}" "${vcpkg}" package_in_vcpkg)
 if(vcpkg_in_package OR project_in_package OR package_in_vcpkg)
-    message(FATAL_ERROR "Use a separate installed release staging directory outside vcpkg; it must not contain the project or vcpkg")
+    message(
+        FATAL_ERROR
+        "Use a separate installed release staging directory outside vcpkg; it must not contain the project or vcpkg"
+    )
 endif()
 
-execute_process(COMMAND "${CMAKE_COMMAND}" -E environment OUTPUT_VARIABLE environment
-    RESULT_VARIABLE status)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E environment OUTPUT_VARIABLE environment RESULT_VARIABLE status)
 if(NOT "${status}" STREQUAL "0")
     message(FATAL_ERROR "Cannot inspect the packaging environment")
 endif()
@@ -239,7 +254,11 @@ foreach(entry IN LISTS entries)
         list(APPEND libraries "${entry}")
     endif()
 endforeach()
-foreach(family IN ITEMS avcodec avformat avutil swresample swscale)
+foreach(
+    family
+    IN
+    ITEMS avcodec avformat avutil swresample swscale
+)
     list(REMOVE_DUPLICATES family_${family})
     list(LENGTH family_${family} count)
     if(NOT count EQUAL 1)
@@ -272,7 +291,11 @@ if(NOT IS_ABSOLUTE "${patched}" OR NOT IS_DIRECTORY "${patched}" OR NOT containe
     message(FATAL_ERROR "Missing or unexpected patched FFmpeg source: ${patched}")
 endif()
 ffmpeg_resolve("${patched}" patched)
-foreach(required IN ITEMS configure LICENSE.md COPYING.LGPLv2.1 libavcodec libavformat)
+foreach(
+    required
+    IN
+    ITEMS configure LICENSE.md COPYING.LGPLv2.1 libavcodec libavformat
+)
     if(NOT EXISTS "${patched}/${required}")
         message(FATAL_ERROR "Incomplete corresponding source: ${patched}/${required}")
     endif()
@@ -309,7 +332,14 @@ ffmpeg_read("${build_log}" build_output)
 if(NOT build_output MATCHES "License: LGPL version 2\\.1 or later")
     message(FATAL_ERROR "FFmpeg build output does not confirm LGPL version 2.1 or later")
 endif()
-ffmpeg_command(commit git -C "${vcpkg}" rev-parse HEAD)
+ffmpeg_command(
+    commit
+    git
+    -C
+    "${vcpkg}"
+    rev-parse
+    HEAD
+)
 string(STRIP "${commit}" commit)
 string(LENGTH "${commit}" commit_length)
 if(NOT commit_length EQUAL 40 OR NOT commit MATCHES "^[0-9a-f]+$")
@@ -325,7 +355,11 @@ foreach(name IN ITEMS ffmpeg ffmpeg-bin2c vcpkg-cmake-get-vars vcpkg-pkgconfig-g
     list(APPEND recipe_sources "${vcpkg}/ports/${name}")
     list(APPEND recipe_targets "recipe/ports/${name}")
 endforeach()
-foreach(name IN ITEMS build.sh config.h config_components.h cflags.rsp ldflags.rsp ffbuild/config.mak ffbuild/config.log)
+foreach(
+    name
+    IN
+    ITEMS build.sh config.h config_components.h cflags.rsp ldflags.rsp ffbuild/config.mak ffbuild/config.log
+)
     if(EXISTS "${build}/${name}")
         list(APPEND recipe_sources "${build}/${name}")
         list(APPEND recipe_targets "recipe/generated/${name}")
@@ -357,8 +391,18 @@ endif()
 if(NOT matching_triplet)
     message(FATAL_ERROR "Source for selected vcpkg triplet is missing: ${FFMPEG_TRIPLET}")
 endif()
-foreach(name IN ITEMS vcpkg.json vcpkg-configuration.json CMakeLists.txt .github/workflows/portable.yml
-        .github/actions/setup-movies/action.yml cmake/PackageFFmpeg.cmake cmake/FFmpegRuntime.cmake)
+foreach(
+    name
+    IN
+    ITEMS
+        vcpkg.json
+        vcpkg-configuration.json
+        CMakeLists.txt
+        .github/workflows/portable.yml
+        .github/actions/setup-movies/action.yml
+        cmake/PackageFFmpeg.cmake
+        cmake/FFmpegRuntime.cmake
+)
     if(EXISTS "${project}/${name}")
         list(APPEND recipe_sources "${project}/${name}")
         list(APPEND recipe_targets "recipe/project/${name}")
@@ -375,8 +419,10 @@ foreach(source IN LISTS libraries)
         file(CREATE_LINK "${target}" "${library_dir}/${name}" SYMBOLIC)
     else()
         file(COPY "${source}" DESTINATION "${library_dir}" USE_SOURCE_PERMISSIONS)
-        file(CHMOD "${library_dir}/${name}" PERMISSIONS
-            OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+        file(
+            CHMOD "${library_dir}/${name}"
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+        )
         list(APPEND bundled "${library_dir}/${name}")
     endif()
 endforeach()
@@ -399,21 +445,30 @@ ffmpeg_json_set(metadata ffmpeg_version "${version}")
 ffmpeg_json_set(metadata vcpkg_commit "${commit}")
 ffmpeg_json_set(metadata triplet "${FFMPEG_TRIPLET}")
 ffmpeg_json_set(metadata source "Exact patched source consumed by the generated build.sh")
-ffmpeg_json_set(metadata rebuild "Use the enclosed project recipes/triplets and pinned vcpkg commit; generated build.sh records the original configure command and paths.")
+ffmpeg_json_set(
+    metadata
+    rebuild
+    "Use the enclosed project recipes/triplets and pinned vcpkg commit; generated build.sh records the original configure command and paths."
+)
 file(WRITE "${stage}/BUILD.json" "${metadata}\n")
 set(source_archive "${notice_dir}/corresponding-source.tar.gz")
-execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${stage}/source.tar.gz"
-    --format=gnutar -- "ffmpeg-${version}" recipe BUILD.json
-    WORKING_DIRECTORY "${stage}" RESULT_VARIABLE status ERROR_VARIABLE stderr)
+execute_process(
+    COMMAND
+        "${CMAKE_COMMAND}" -E tar czf "${stage}/source.tar.gz" --format=gnutar -- "ffmpeg-${version}" recipe BUILD.json
+    WORKING_DIRECTORY "${stage}"
+    RESULT_VARIABLE status
+    ERROR_VARIABLE stderr
+)
 if(NOT "${status}" STREQUAL "0")
     message(FATAL_ERROR "Cannot archive FFmpeg corresponding source: ${status}\n${stderr}")
 endif()
 file(RENAME "${stage}/source.tar.gz" "${source_archive}")
 file(REMOVE_RECURSE "${stage}")
-file(COPY "${copyright}" "${patched}/COPYING.LGPLv2.1"
-    DESTINATION "${notice_dir}" USE_SOURCE_PERMISSIONS)
-file(WRITE "${notice_dir}/NOTICE.txt"
-    "OpenGromada uses FFmpeg ${version} (https://ffmpeg.org/) under the GNU Lesser General Public License, version 2.1 or later.")
+file(COPY "${copyright}" "${patched}/COPYING.LGPLv2.1" DESTINATION "${notice_dir}" USE_SOURCE_PERMISSIONS)
+file(
+    WRITE "${notice_dir}/NOTICE.txt"
+    "OpenGromada uses FFmpeg ${version} (https://ffmpeg.org/) under the GNU Lesser General Public License, version 2.1 or later."
+)
 
 ffmpeg_fixup_runtime("${executable}" "${package}" "${library_dir}" "${FFMPEG_PLATFORM}" "${arch}")
 ffmpeg_probe_runtime("${executable}" "${FFMPEG_PLATFORM}" "${arch}" runtime_probe)
@@ -434,7 +489,14 @@ file(SHA256 "${source_archive}" hash)
 set(hashes "{}")
 ffmpeg_json_set(hashes "${relative}" "${hash}")
 string(JSON manifest SET "${manifest}" corresponding_source "${hashes}")
-ffmpeg_json_set(manifest verification "Shared-library architecture and relocated dependency closure; actual media playback is verified separately.")
+ffmpeg_json_set(
+    manifest
+    verification
+    "Shared-library architecture and relocated dependency closure; actual media playback is verified separately."
+)
 ffmpeg_json_set(manifest runtime_probe "${runtime_probe}")
 file(WRITE "${package}/FFmpeg-package.json" "${manifest}\n")
-message(STATUS "Packaged FFmpeg ${version}: five shared libraries, corresponding source, ${FFMPEG_PLATFORM}/${arch} dependency audit passed")
+message(
+    STATUS
+    "Packaged FFmpeg ${version}: five shared libraries, corresponding source, ${FFMPEG_PLATFORM}/${arch} dependency audit passed"
+)

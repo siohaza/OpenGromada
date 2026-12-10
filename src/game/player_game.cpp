@@ -23,11 +23,6 @@
 #include <cstdio>
 #include <cstring>
 
-
-
-
-
-
 namespace
 {
 float HudScale()
@@ -44,7 +39,6 @@ int Army(const SPRITE* s)
 }
 void Assign(PTR_SPRITE& pointer, SPRITE* sprite)
 {
-
 
 	if (pointer.m_ptr == sprite) {
 		return;
@@ -196,7 +190,6 @@ void SwapQueue(DEPO* d, int a, int b)
 void BreakAt(ENGINE* engine, ENGINE* target)
 {
 
-
 	if (!target || target == engine || !engine->InTrain(target)) {
 		return;
 	}
@@ -254,9 +247,6 @@ PLAYER_GAME::~PLAYER_GAME()
 unsigned int PLAYER_GAME::SetCleverAttack(int on)
 {
 
-
-
-
 	m_controlFlags = (m_controlFlags & ~2u) | (on ? 2u : 0u);
 	return m_controlFlags;
 }
@@ -299,7 +289,6 @@ void PLAYER_GAME::SetFlagman(SPRITE* s)
 {
 	if (m_flagman != s) {
 		PLAYER::SetFlagman(s);
-
 
 		ENGINE::PathDots.DeleteAll();
 	}
@@ -542,7 +531,6 @@ bool PLAYER_GAME::CanBuild(VID* vid) const
 	}
 	int total =
 		vid->m_entitiesNumber[0] + vid->m_entitiesNumber[1] + vid->m_entitiesNumber[2] + vid->m_entitiesNumber[3];
-
 
 	return (armyCap < 0 || queued + vid->m_entitiesNumber[m_army] < cap) && (cap < 0 || queued + total < cap);
 }
@@ -1127,7 +1115,6 @@ void PLAYER_GAME::Control(INPUT_AS* input)
 			float y = mini->m_y - mini->m_z - Map->m_shiftY - (mini->m_vid->m_messageLineHeight / 2 - 10) * scale;
 			float w = (mini->m_vid->m_unk0x2f6 - 14) * scale, h = (mini->m_vid->m_messageLineHeight - 13) * scale;
 			if (w > 0 && h > 0) {
-
 
 				if ((Map->m_menu.m_state & 2) && INPUT_AS::secondKey1 == 2) {
 					input->m_button |= 0x8004;

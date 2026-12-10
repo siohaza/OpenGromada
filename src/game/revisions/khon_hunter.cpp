@@ -1,0 +1,48 @@
+#include "game/revisions/engine_revisions.h"
+
+const GAME_DESCRIPTOR& KhonHunterRevision()
+{
+	static const GAME_DESCRIPTOR revision{
+		.m_id = GAME_KHON_HUNTER,
+		.m_className = "KhonHunter",
+		.m_title = "Khon Hunter",
+		.m_appMetaId = "com.gromada.khonhunter",
+		.m_weapRecordBytes = 24,
+		.m_uiBaseWidth = 640,
+		.m_uiBaseHeight = 480,
+		.m_fixedFrameWidth = 0,
+		.m_fixedFrameHeight = 0,
+		.m_profileId = "khon-hunter",
+		.m_configName = "steam.cfg",
+		.m_resourceName = "objects.res",
+		.m_engineVersion = 0,
+		.m_objSchema = GAME_OBJ_KHON_HUNTER,
+		.m_sfxSchema = GAME_SFX_KHON_HUNTER,
+		.m_scriptDialect = GAME_SCRIPT_KHON_HUNTER,
+		.m_hudLayout = GAME_HUD_AS1,
+		.m_layerRules = GAME_LAYERS_LOCOLAND,
+		.m_runtimeEnabled = true,
+		.m_menuScriptWidth = 0,
+		.m_menuScriptHeight = 0,
+		.m_menuRules = GAME_MENU_AS1,
+		.m_configAlias = nullptr,
+		.m_mapObjTrailingBytes = true,
+		.m_unitRecordsHaveShortList = true,
+		.m_lifetimeInWeapon = false,
+		.m_weaponHasKeyframes = false,
+		.m_rtsControls = false,
+		.m_nativeMapVersion = 6,
+		.m_shortZeroSoftwareFrame = true,
+		.m_nativeScriptTextFiles = true,
+		.m_vidIndexBytes = 2,
+		.m_requiresConstants = false,
+		.m_enemySearchRules = GAME_ENEMY_SEARCH_HASH,
+		.m_nativeMoviePlayback = false,
+		.m_layerCount = 17,
+		.m_walkLayerCount = 16,
+		.m_revisionId = "khon-hunter",
+		.m_cliAlias = "khonhunter",
+		.m_maximumMapVersion = 6,
+	};
+	return revision;
+}

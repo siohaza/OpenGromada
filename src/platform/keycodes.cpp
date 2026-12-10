@@ -20,6 +20,8 @@ int Platform_KeyToVirtualKey(unsigned int p_sdlKeycode)
 	case SDLK_LCTRL:
 	case SDLK_RCTRL:
 		return VK_CONTROL;
+	case SDLK_PAUSE:
+		return VK_PAUSE;
 	case SDLK_PAGEUP:
 		return VK_PRIOR;
 	case SDLK_PAGEDOWN:

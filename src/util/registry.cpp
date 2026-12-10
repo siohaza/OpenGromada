@@ -1,10 +1,12 @@
 #include "util/registry.h"
 
+#include "game/game_descriptor.h"
 #include "platform/portable_config.h"
 
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <map>
 #include <string>
 
 // GLOBAL: ALIEN 0x492b68
@@ -72,8 +74,6 @@ std::string LegacySection(const std::string& p_section, int p_kind)
 
 const char* GetWithLegacyFallback(const std::string& p_section, const char* p_name)
 {
-
-
 
 	if (const char* value = PortableConfig_GetRegistryString(p_section.c_str(), p_name)) {
 		return value;

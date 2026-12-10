@@ -15,12 +15,8 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace {
-
-
-
-
-
+namespace
+{
 
 constexpr int NATIVE_VID_LIMIT = 4096;
 using MONSTER_MASK = std::array<bool, NATIVE_VID_LIMIT>;
@@ -32,18 +28,17 @@ bool IsMonster(const MONSTER_MASK& p_mask, decomp_intptr p_vid)
 
 unsigned CountDeathChain(const MONSTER_MASK& p_mask, const VID* p_vid)
 {
-	if (!p_vid || !p_vid->m_aniChildVid[15]) return 0;
-
+	if (!p_vid || !p_vid->m_aniChildVid[15])
+		return 0;
 
 	return unsigned(IsMonster(p_mask, p_vid->m_unk0x20c[15])) +
-		unsigned(IsMonster(p_mask, p_vid->m_aniChildVid[15]->m_unk0x20c[15]));
+		   unsigned(IsMonster(p_mask, p_vid->m_aniChildVid[15]->m_unk0x20c[15]));
 }
 
 bool ReadMonsterMask(LOGIC& p_logic, MONSTER_MASK& p_mask)
 {
 	const int variable = p_logic.m_variables.Location(STRING("MonstersVid"));
 	if (variable < 0 || p_logic.m_variables.m_data[variable].m_var.m_flag != 1) {
-
 
 		MYERROR::Log(::Error, "!!!ERROR!!! SCRIPT Can't find variable 'MonstersVid' in GetUnitInMap");
 		return false;
@@ -64,8 +59,8 @@ bool ReadMonsterMask(LOGIC& p_logic, MONSTER_MASK& p_mask)
 		}
 		else {
 			const char* text = value.m_str.m_str;
-			if (!*text) break;
-
+			if (!*text)
+				break;
 
 			char* end;
 			errno = 0;
@@ -79,7 +74,6 @@ bool ReadMonsterMask(LOGIC& p_logic, MONSTER_MASK& p_mask)
 		}
 		if (nvid < 0 || nvid >= NATIVE_VID_LIMIT) {
 
-
 			p_logic.RuntimeError("GetUnitInMap MonstersVid index outside native range", i);
 			return false;
 		}
@@ -92,13 +86,15 @@ bool ReadMonsterMask(LOGIC& p_logic, MONSTER_MASK& p_mask)
 
 int Legacy_CountUnitsInMap(MAP* p_map, int p_layerCount)
 {
-	if (!p_map) return 0;
+	if (!p_map)
+		return 0;
 	if (p_layerCount <= 0 || p_layerCount > MAP::MAX_LAYERS) {
 		p_map->m_logic.RuntimeError("GetUnitInMap unsupported layer layout", p_layerCount);
 		return 0;
 	}
 	MONSTER_MASK monsters = {};
-	if (!ReadMonsterMask(p_map->m_logic, monsters)) return 0;
+	if (!ReadMonsterMask(p_map->m_logic, monsters))
+		return 0;
 	uint32_t count = 0;
 	for (int layer = 0; layer < p_layerCount; ++layer) {
 		int position;
@@ -110,10 +106,10 @@ int Legacy_CountUnitsInMap(MAP* p_map, int p_layerCount)
 				count += CountDeathChain(monsters, vid);
 			}
 
-
 			for (int action = sprite->m_actions.m_n - 1; action >= 0; --action) {
 				const ACT& act = sprite->m_actions.m_data[action];
-				if (act.m_cmd == 73) break;
+				if (act.m_cmd == 73)
+					break;
 				if (act.m_cmd == 35 && act.m_a > 0 && IsMonster(monsters, act.m_a)) {
 					++count;
 					count += CountDeathChain(monsters, p_map->Vid((int) act.m_a));

@@ -1,5 +1,8 @@
 #include "util/game_random.h"
 
+#include "platform/timing.h"
+
+#include <bit>
 #include <cstdint>
 
 namespace

@@ -6,6 +6,7 @@
 #include "game/map.h"
 #include "sprite/ex_sprite_data.h"
 #include "sprite/sprite.h"
+#include "sprite/sprite_state.h"
 #include "ui/mouse.h"
 #include "util/myerror.h"
 #include "util/resource.h"
@@ -131,7 +132,8 @@ decomp_intptr DEPO::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, d
 	case 81:
 	case 200: {
 		UNIT::Action(p_action, p_a, p_b, p_c);
-		if (Map->m_logic.m_runtimeFault) return 0;
+		if (Map->m_logic.m_runtimeFault)
+			return 0;
 		if (auto* resource = dynamic_cast<RESOURCE*>((STREAM*) p_a); resource && !resource->Good()) {
 			return 0;
 		}
@@ -178,7 +180,7 @@ decomp_intptr DEPO::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, d
 	}
 	case 80:
 		if (!ActionStackHaveCommand(73)) {
-			m_actions.Insert(ACT(73, 0, 0, 0));
+			p_c |= SAVE_SPRITE_APPEND_STOP;
 		}
 		break;
 	}

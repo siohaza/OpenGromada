@@ -14,7 +14,8 @@
 #endif
 
 namespace fs = std::filesystem;
-namespace {
+namespace
+{
 std::atomic<unsigned> g_serial{0};
 
 std::string UniqueSuffix()
@@ -25,11 +26,17 @@ std::string UniqueSuffix()
 bool SavePath(const std::string& name, fs::path& path)
 {
 	std::string normalized = name;
-	for (char& c : normalized) if (c == '\\') c = '/';
-	if (Platform_IsAbsolutePath(normalized.c_str())) return false;
+	for (char& c : normalized)
+		if (c == '\\')
+			c = '/';
+	if (Platform_IsAbsolutePath(normalized.c_str()))
+		return false;
 	fs::path relative = fs::u8path(normalized);
-	if (relative.empty() || relative.is_absolute() || relative.has_root_name()) return false;
-	for (const auto& part : relative) if (part == "..") return false;
+	if (relative.empty() || relative.is_absolute() || relative.has_root_name())
+		return false;
+	for (const auto& part : relative)
+		if (part == "..")
+			return false;
 	path = fs::u8path(Platform_PrefPath()) / relative;
 	return true;
 }
@@ -61,38 +68,47 @@ FILE* OpenStageFile(const fs::path& path, bool create)
 bool SyncStageFile(const fs::path& path)
 {
 	FILE* file = OpenStageFile(path, false);
-	if (!file) return false;
+	if (!file)
+		return false;
 #ifdef _WIN32
 	bool ok = _commit(_fileno(file)) == 0;
 #else
 	bool ok = fsync(fileno(file)) == 0;
 #endif
-	if (std::fclose(file) != 0) ok = false;
+	if (std::fclose(file) != 0)
+		ok = false;
 	return ok;
 }
 
 bool StagedPath(const std::string& name, fs::path& target, fs::path& parent)
 {
 
-
 	if (name.find('\0') != std::string::npos || name.find(':') != std::string::npos || !SavePath(name, target) ||
-		target.filename().empty() || target.filename() == "." || target.filename() == "..") return false;
+		target.filename().empty() || target.filename() == "." || target.filename() == "..")
+		return false;
 	std::error_code error;
 	target = fs::absolute(target, error);
-	if (error) return false;
+	if (error)
+		return false;
 	const fs::path absoluteRoot = fs::absolute(fs::u8path(Platform_PrefPath()), error);
-	if (error) return false;
+	if (error)
+		return false;
 	const fs::path root = fs::weakly_canonical(absoluteRoot, error);
-	if (error) return false;
+	if (error)
+		return false;
 	parent = fs::weakly_canonical(target.parent_path(), error);
-	if (error) return false;
+	if (error)
+		return false;
 	auto child = parent.begin();
 	for (auto base = root.begin(); base != root.end(); ++base, ++child) {
-		if (child == parent.end() || *child != *base) return false;
+		if (child == parent.end() || *child != *base)
+			return false;
 	}
 	const fs::file_status status = fs::symlink_status(target, error);
-	if (error && error != std::errc::no_such_file_or_directory) return false;
-	if (!fs::exists(status)) return true;
+	if (error && error != std::errc::no_such_file_or_directory)
+		return false;
+	if (!fs::exists(status))
+		return true;
 
 	const fs::perms writes = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
 	return fs::is_regular_file(status) && (status.permissions() & writes) != fs::perms::none;
@@ -102,26 +118,30 @@ bool StagedPath(const std::string& name, fs::path& target, fs::path& parent)
 bool Platform_WriteSaveAtomic(const std::string& name, const std::string& bytes)
 {
 	fs::path target;
-	if (!SavePath(name, target)) return false;
+	if (!SavePath(name, target))
+		return false;
 	std::error_code error;
 	fs::create_directories(target.parent_path(), error);
-	if (error) return false;
+	if (error)
+		return false;
 	const fs::path temp = target.string() + UniqueSuffix() + ".tmp";
 	FILE* file = Platform_FOpen(temp.string().c_str(), "wb");
-	if (!file) return false;
+	if (!file)
+		return false;
 	bool ok = fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size() && fflush(file) == 0;
 #ifndef _WIN32
-	if (ok) ok = fsync(fileno(file)) == 0;
+	if (ok)
+		ok = fsync(fileno(file)) == 0;
 #endif
-	if (fclose(file) != 0) ok = false;
+	if (fclose(file) != 0)
+		ok = false;
 	if (ok && fs::exists(target, error)) {
 
 		FILE* old = Platform_FOpen(target.string().c_str(), "rb");
 		if (old) {
 			std::string previous(bytes.size() + 1, '\0');
 			const size_t read = fread(previous.data(), 1, previous.size(), old);
-			const bool same = !ferror(old) && read == bytes.size() &&
-				previous.compare(0, read, bytes) == 0;
+			const bool same = !ferror(old) && read == bytes.size() && previous.compare(0, read, bytes) == 0;
 			fclose(old);
 			if (same) {
 				fs::remove(temp, error);
@@ -145,9 +165,11 @@ bool Platform_WriteSaveAtomic(const std::string& name, const std::string& bytes)
 bool Platform_ArchiveSave(const std::string& name)
 {
 	fs::path target;
-	if (!SavePath(name, target)) return false;
+	if (!SavePath(name, target))
+		return false;
 	std::error_code error;
-	if (!fs::exists(target, error)) return !error;
+	if (!fs::exists(target, error))
+		return !error;
 	fs::rename(target, target.string() + UniqueSuffix() + ".deleted", error);
 	Platform_InvalidatePathCache();
 	return !error;
@@ -164,13 +186,15 @@ Platform_StagedSave::~Platform_StagedSave()
 
 bool Platform_StagedSave::Begin(const std::string& name)
 {
-	if (!m_temp.empty()) return false;
+	if (!m_temp.empty())
+		return false;
 	fs::path target, parent;
-	if (!StagedPath(name, target, parent)) return false;
+	if (!StagedPath(name, target, parent))
+		return false;
 	std::error_code error;
 	fs::create_directories(target.parent_path(), error);
-	if (error) return false;
-
+	if (error)
+		return false;
 
 	fs::path checkedTarget, checkedParent;
 	if (!StagedPath(name, checkedTarget, checkedParent) || target != checkedTarget || parent != checkedParent)
@@ -179,7 +203,8 @@ bool Platform_StagedSave::Begin(const std::string& name)
 		fs::path temp = target;
 		temp += UniqueSuffix() + ".tmp";
 		FILE* file = OpenStageFile(temp, true);
-		if (!file) continue;
+		if (!file)
+			continue;
 		if (std::fclose(file) != 0) {
 			fs::remove(temp, error);
 			return false;
@@ -196,9 +221,11 @@ bool Platform_StagedSave::Begin(const std::string& name)
 
 bool Platform_StagedSave::Commit()
 {
-	if (m_temp.empty()) return false;
+	if (m_temp.empty())
+		return false;
 	fs::path target, parent;
-	bool ok = StagedPath(m_relative, target, parent) && target == fs::u8path(m_target) && parent == fs::u8path(m_parent);
+	bool ok =
+		StagedPath(m_relative, target, parent) && target == fs::u8path(m_target) && parent == fs::u8path(m_parent);
 	std::error_code error;
 	const fs::path temp = fs::u8path(m_temp);
 	if (ok) {
@@ -206,8 +233,8 @@ bool Platform_StagedSave::Commit()
 		ok = !error && fs::is_regular_file(status);
 	}
 
-
-	if (ok) ok = SyncStageFile(temp);
+	if (ok)
+		ok = SyncStageFile(temp);
 	if (ok) {
 		const bool exists = fs::exists(target, error);
 		ok = !error;
@@ -218,7 +245,6 @@ bool Platform_StagedSave::Commit()
 			ok = !error;
 			if (!ok) {
 
-
 				std::error_code cleanup;
 				fs::remove(backup, cleanup);
 			}
@@ -227,7 +253,8 @@ bool Platform_StagedSave::Commit()
 			}
 		}
 	}
-	if (ok) ok = AtomicReplace(temp, target);
+	if (ok)
+		ok = AtomicReplace(temp, target);
 	if (ok) {
 		m_temp.clear();
 	}

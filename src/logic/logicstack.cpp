@@ -1,7 +1,5 @@
 #include "logic/logicstack.h"
 
-#include "util/myerror.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,156 +85,89 @@ char LOGICSTACK::Write(STREAM* p_stream) const
 
 // script: Applies binary operator opcodes 6 through 23 to the current stack value.
 // FUNCTION: ALIEN 0x4245e0
-void LOGICSTACK::BinarOperator(int p_operation, const LOGICSTACK& p_other)
+bool LOGICSTACK::BinarOperator(int p_operation, const LOGICSTACK& p_other)
 {
-	int value;
-	int other;
-	decomp_intptr otherValue;
-	if (p_other.m_type & 1) {
-		if (p_other.m_str.m_str[1] != 'x') {
-			other = atoi(p_other.m_str.m_str);
+	if ((m_type & 1) && (p_other.m_type & 1)) {
+		if (p_operation == 8) {
+			m_str += p_other.m_str;
+			m_type = 1;
+			return true;
 		}
-		else {
-			sscanf(p_other.m_str.m_str, "%i", &value);
-			other = value;
+		if (p_operation == 13 || p_operation == 20) {
+			m_num = (strcmp(m_str.m_str, p_other.m_str.m_str) == 0) == (p_operation == 13);
+			m_type = 2;
+			return true;
 		}
-		otherValue = other;
-	}
-	else {
-		otherValue = p_other.m_num;
-		other = (int) otherValue;
 	}
 
-	if (m_type & 1) {
-		if (m_str.m_str[1] != 'x') {
-			m_num = atoi(m_str.m_str);
-		}
-		else {
-			sscanf(m_str.m_str, "%i", &value);
-			m_num = value;
-		}
-	}
+	const auto leftValue = Value();
+	const auto rightValue = p_other.Value();
+	const int32_t left = static_cast<int32_t>(leftValue);
+	const int32_t right = static_cast<int32_t>(rightValue);
+	const int32_t shift = right & 31;
+	if (p_operation == 7 && right == 0)
+		return false;
 
 	switch (p_operation) {
 	case 8:
-		if ((p_other.m_type & 1) && (m_type & 1)) {
-			m_str += p_other.m_str;
-			m_type = 1;
-		}
-		else {
-			m_num += other;
-			m_type = 2;
-		}
+		m_num = static_cast<int32_t>(int64_t(left) + right);
 		break;
 	case 9:
-		m_num -= other;
-		m_type = 2;
+		m_num = static_cast<int32_t>(int64_t(left) - right);
 		break;
 	case 19:
-		value = m_num * other;
-		m_num = value;
-		m_type = 2;
+		m_num = static_cast<int32_t>(int64_t(left) * right);
 		break;
 	case 6:
-		if (other) {
-			value = m_num / other;
-		}
-		else {
-			value = 0xfffffff;
-		}
-		m_num = value;
-		m_type = 2;
+		m_num = right ? static_cast<int32_t>(int64_t(left) / right) : 0x0fffffff;
 		break;
 	case 7:
-		m_num %= other;
-		m_type = 2;
+		m_num = int64_t(left) % right;
 		break;
 	case 11:
-		m_num |= other;
-		m_type = 2;
+		m_num = left | right;
 		break;
 	case 10:
-		m_num ^= other;
-		m_type = 2;
+		m_num = left ^ right;
 		break;
 	case 12:
-		m_num &= other;
-		m_type = 2;
+		m_num = left & right;
 		break;
 	case 23:
-		m_num <<= other;
-		m_type = 2;
+		m_num = static_cast<int32_t>(uint32_t(left) << shift);
 		break;
 	case 22:
-		m_num >>= other;
-		m_type = 2;
+		m_num = left >> shift;
 		break;
 	case 21:
-		if (m_num && other) {
-			value = 1;
-		}
-		else {
-			value = 0;
-		}
-		m_num = value;
-		m_type = 2;
+		m_num = left && right;
 		break;
 	case 14:
-		if (m_num || other) {
-			value = 1;
-		}
-		else {
-			value = 0;
-		}
-		m_num = value;
-		m_type = 2;
+		m_num = left || right;
 		break;
 	case 16:
-		m_num = m_num < other;
-		m_type = 2;
+		m_num = left < right;
 		break;
 	case 18:
-		m_num = m_num <= other;
-		m_type = 2;
+		m_num = left <= right;
 		break;
 	case 15:
-		m_num = m_num > other;
-		m_type = 2;
+		m_num = left > right;
 		break;
 	case 17:
-		m_num = m_num >= other;
-		m_type = 2;
+		m_num = left >= right;
 		break;
 	case 13:
-		if ((p_other.m_type & 1) && (m_type & 1)) {
-			value = !strcmp(m_str.m_str, p_other.m_str.m_str);
-		}
-		else {
-			value = m_num == otherValue;
-		}
-		m_num = value;
-		m_type = 2;
-		break;
-	case 20:
-		if ((p_other.m_type & 1) && (m_type & 1)) {
-			value = strcmp(m_str.m_str, p_other.m_str.m_str) != 0;
-		}
-		else {
-			value = m_num != otherValue;
-		}
-		m_num = value;
-		m_type = 2;
-		break;
-	default:
-		MYERROR::Log(
-			::Error,
-			// STRING: ALIEN 0x483640
-			"!!!ERROE!!!LOGIC::Unknown Binary command %i",
-			p_operation
-		);
-		m_type = 2;
+	case 20: {
+		const bool equal = leftValue == rightValue;
+		m_num = p_operation == 13 ? equal : !equal;
 		break;
 	}
+	default:
+		return false;
+	}
+	m_type = 2;
+	return true;
 }
 
 // FUNCTION: ALIEN 0x439dd0
@@ -255,7 +186,7 @@ int LOGICSTACK::Int()
 			return atoi(m_str.m_str);
 		}
 
-		int value;
+		int value = 0;
 		sscanf(m_str.m_str, "%i", &value);
 		return value;
 	}
@@ -282,18 +213,10 @@ STRING* LOGICSTACK::String()
 	return (m_type & 2) ? &(m_str = Int2Str((int) m_num)) : &m_str;
 }
 
-void LOGICSTACK::Inc()
+void LOGICSTACK::AddInteger(int p_delta)
 {
 	m_type &= ~0x10;
 	if (m_type & 0x22) {
-		++m_num;
-	}
-}
-
-void LOGICSTACK::Dec()
-{
-	m_type &= ~0x10;
-	if (m_type & 0x22) {
-		--m_num;
+		m_num = static_cast<int32_t>(int64_t(static_cast<int32_t>(m_num)) + p_delta);
 	}
 }

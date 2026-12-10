@@ -12,14 +12,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-class VID;
-VID** ScriptExecFunc(int p_cmd);
-
 namespace
 {
 
 int NativeMinimumArgs(unsigned int p_operation)
 {
+	const bool zombieScript = GameDesc->m_scriptDialect == GAME_SCRIPT_ZS1;
 	const int dialectMinimum = ScriptCommandMinimumArgs(p_operation);
 	if (dialectMinimum != -2) {
 		return dialectMinimum;
@@ -29,20 +27,20 @@ int NativeMinimumArgs(unsigned int p_operation)
 	case 102:
 		return steamAS1 ? 2 : 1;
 	case 134:
-		return Game_IsZS1() ? 1 : 0;
+		return zombieScript ? 1 : 0;
 	case 136:
-		return Game_IsZS1() ? 3 : 2;
+		return zombieScript ? 3 : 2;
 	case 150:
 		return steamAS1 ? 3 : 0;
 	case 212:
 		return steamAS1 ? 1 : 2;
 	case 231:
-		return Game_IsZS1() ? 1 : 4;
+		return zombieScript ? 1 : 4;
 	case 232:
-		return Game_IsZS1() ? 0 : -1;
+		return zombieScript ? 0 : -1;
 	case 78:
 	case 255:
-		return Game_IsZS1() ? 5 : -1;
+		return zombieScript ? 5 : -1;
 
 	case 210:
 	case 211:
@@ -207,8 +205,23 @@ int NativeMinimumArgs(unsigned int p_operation)
 
 }
 
+void LOGIC::BindExternalDispatch(std::function<void(int)> p_dispatch)
+{
+	m_externalDispatch = std::move(p_dispatch);
+}
+
+void LOGIC::DeletePointerToObject(void* p_object)
+{
+	m_stack.DeletePointerToObject(p_object);
+}
+
 // STUB: ALIEN 0x423430
 int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
+{
+	return CallWithValues(p_fn, LOGICSTACK((const void*) p_a), LOGICSTACK((const void*) p_b), LOGICSTACK(p_c));
+}
+
+int LOGIC::CallWithValues(int p_fn, const LOGICSTACK& p_a, const LOGICSTACK& p_b, const LOGICSTACK& p_c)
 {
 	int result = 0;
 	int indexActive = 0;
@@ -225,9 +238,11 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 		return 0;
 	}
 	if (m_variables.m_data[function].m_var.m_flag != 3) {
-		MYERROR::Log(::Error,
-					 "!!!ERROR!!!LOGIC: Call unexisted function %s()",
-					 m_variables.m_data[function].m_name.m_str);
+		MYERROR::Log(
+			::Error,
+			"!!!ERROR!!!LOGIC: Call unexisted function %s()",
+			m_variables.m_data[function].m_name.m_str
+		);
 		return 0;
 	}
 	const LOGICVAR& entry = m_variables.m_data[function].m_var;
@@ -242,20 +257,26 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 	}
 
 	int initialStack = m_stack.m_n;
-	m_stack.Push(LOGICSTACK(initialStack));
-	m_stack.Push(LOGICSTACK(m_stackPos));
-	int frameBase = m_stack.m_n;
+	int frameBase = initialStack + 2;
 	int instruction = m_variables.m_data[function].m_var.m_a;
 	int statementStart = instruction;
-
-	if (m_variables.m_data[function].m_var.m_extra >= 1) {
-		((LOGICSTACK*) m_stack.m_data)[m_variables.m_data[function].m_var.m_type] = LOGICSTACK((const void*) p_a);
+	auto jumpTarget = [&](int operand) {
+		const int64_t target = int64_t(operand) + LOGIC_BYTECODE::ReadInt32(m_stackData + operand);
+		if (target >= 0 && target <= m_stackPos)
+			return int(target);
+		RuntimeError("invalid jump target", operand);
+		return instruction;
+	};
+	m_stack.Push(LOGICSTACK(initialStack));
+	m_stack.Push(LOGICSTACK(m_stackPos));
+	if (entry.m_extra >= 1) {
+		((LOGICSTACK*) m_stack.m_data)[entry.m_type] = p_a;
 	}
-	if (m_variables.m_data[function].m_var.m_extra >= 2) {
-		((LOGICSTACK*) m_stack.m_data)[m_variables.m_data[function].m_var.m_type + 1] = LOGICSTACK((const void*) p_b);
+	if (entry.m_extra >= 2) {
+		((LOGICSTACK*) m_stack.m_data)[entry.m_type + 1] = p_b;
 	}
-	if (m_variables.m_data[function].m_var.m_extra >= 3) {
-		((LOGICSTACK*) m_stack.m_data)[m_variables.m_data[function].m_var.m_type + 2] = LOGICSTACK(p_c);
+	if (entry.m_extra >= 3) {
+		((LOGICSTACK*) m_stack.m_data)[entry.m_type + 2] = p_c;
 	}
 
 	while (instruction != m_stackPos && !m_runtimeFault) {
@@ -271,6 +292,7 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 
 		int stackCount = m_stack.m_n;
 		unsigned int operation = (unsigned char) m_stackData[instruction];
+
 		int operandBytes =
 			operation == 39 ? 5
 			: (operation == 1 || operation == 24 || operation == 25 || operation == 28 || operation == 29 ||
@@ -293,6 +315,10 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 			m_stack.Insert(condition);
 			stackCount = m_stack.m_n;
 		}
+		else if (emptyReturn && needed > 0 && stackCount - frameBase < needed) {
+			m_stack.Push(LOGICSTACK(0));
+			stackCount = m_stack.m_n;
+		}
 		emptyReturn = false;
 		if (stackCount - frameBase < needed) {
 			RuntimeError("missing operand on stack", operation);
@@ -301,7 +327,10 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 		if (operation <= 23 && operation >= 6) {
 			++instruction;
 			LOGICSTACK* stack = (LOGICSTACK*) m_stack.m_data;
-			stack[stackCount - 2].BinarOperator(operation, stack[stackCount - 1]);
+			if (!stack[stackCount - 2].BinarOperator(operation, stack[stackCount - 1])) {
+				RuntimeError("invalid binary operation", operation);
+				break;
+			}
 			--m_stack.m_n;
 		}
 		else if (operation <= 39 && operation >= 32) {
@@ -316,11 +345,36 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 			if ((stack[variable].m_type & 0x20) && indexActive) {
 				variable = stack[variable].m_num;
 			}
-
 			const bool characterAssignment = operation == 38 && indexActive && (stack[encodedVariable].m_type & 1) &&
 											 !(stack[encodedVariable].m_type & 4);
+
 			const int64_t effectiveIndex = characterAssignment ? encodedVariable : int64_t(variable) + arrayIndex;
 			if (effectiveIndex < 0 || effectiveIndex >= initialStack) {
+				if (std::getenv("ALIEN_SCRIPT_TRACE")) {
+					const char* variableName = "?";
+					for (int symbol = 0; symbol < m_variables.m_n; ++symbol) {
+						if (m_variables.m_data[symbol].m_var.m_flag == 1 &&
+							m_variables.m_data[symbol].m_var.m_a == encodedVariable) {
+							variableName = m_variables.m_data[symbol].m_name.m_str;
+							break;
+						}
+					}
+					std::fprintf(
+						stderr,
+						"array fault: variable %s slot=%d index=%d initial=%d op=%u\n",
+						variableName,
+						encodedVariable,
+						arrayIndex,
+						initialStack,
+						operation
+					);
+					std::fprintf(stderr, "bytes:");
+					for (int dump = std::max(0, instruction - 16); dump < std::min(m_stackPos, instruction + 16);
+						 ++dump) {
+						std::fprintf(stderr, " %02X", (unsigned char) m_stackData[dump]);
+					}
+					std::fprintf(stderr, "\n");
+				}
 				RuntimeError("array index outside variable storage", arrayIndex);
 				break;
 			}
@@ -328,8 +382,16 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 
 			switch (operation) {
 			case 39: {
+				const auto binary = static_cast<unsigned char>(m_stackData[instruction + 4]);
+				if (binary < 6 || binary > 23) {
+					RuntimeError("invalid compound assignment", binary);
+					break;
+				}
 				--m_stack.m_n;
-				stack[effective].BinarOperator((unsigned char) m_stackData[instruction + 4], stack[stackCount - 1]);
+				if (!stack[effective].BinarOperator(binary, stack[stackCount - 1])) {
+					RuntimeError("invalid compound assignment operands", binary);
+					break;
+				}
 				m_stack.Insert(((LOGICSTACK*) m_stack.m_data)[effective]);
 				instruction += 5;
 				indexActive = 0;
@@ -350,14 +412,15 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 					}
 				}
 				else {
-					stack[effective].AssignValue(((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1]);
+					const auto& value = stack[m_stack.m_n - 1];
+					stack[effective].AssignValue(value);
 				}
 				instruction += 4;
 				indexActive = 0;
 				arrayIndex = 0;
 				break;
 			case 36:
-				if (indexActive || !(stack[effective].m_type & 4)) {
+				if (GameDesc->m_scriptDialect == GAME_SCRIPT_GROMADA || indexActive || !(stack[effective].m_type & 4)) {
 					m_stack.Insert(stack[effective]);
 				}
 				else {
@@ -379,14 +442,14 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				arrayIndex = 0;
 				break;
 			case 34:
-				stack[effective].Inc();
+				stack[effective].AddInteger(1);
 				m_stack.Insert(stack[effective]);
 				instruction += 4;
 				indexActive = 0;
 				arrayIndex = 0;
 				break;
 			case 35:
-				stack[effective].Dec();
+				stack[effective].AddInteger(-1);
 				m_stack.Insert(stack[effective]);
 				instruction += 4;
 				indexActive = 0;
@@ -396,7 +459,7 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				LOGICSTACK value(stack[effective]);
 				m_stack.Insert(value);
 				stack = (LOGICSTACK*) m_stack.m_data;
-				stack[effective].Inc();
+				stack[effective].AddInteger(1);
 				instruction += 4;
 				indexActive = 0;
 				arrayIndex = 0;
@@ -406,7 +469,7 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				LOGICSTACK value(stack[effective]);
 				m_stack.Insert(value);
 				stack = (LOGICSTACK*) m_stack.m_data;
-				stack[effective].Dec();
+				stack[effective].AddInteger(-1);
 				instruction += 4;
 				indexActive = 0;
 				arrayIndex = 0;
@@ -417,21 +480,21 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 		else {
 			++instruction;
 			switch (operation) {
-			case 3:
-				((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_num =
-					-((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].Int();
-				((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_type = 2;
+			case 3: {
+				auto& value = reinterpret_cast<LOGICSTACK*>(m_stack.m_data)[stackCount - 1];
+				value = LOGICSTACK(static_cast<int32_t>(-int64_t(value.Int())));
 				break;
+			}
 			case 4:
 				((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_num =
 					~((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].Int();
 				((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_type = 2;
 				break;
-			case 5:
-				((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_num =
-					((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].Int() == 0;
-				((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].m_type = 2;
+			case 5: {
+				auto& value = reinterpret_cast<LOGICSTACK*>(m_stack.m_data)[stackCount - 1];
+				value = LOGICSTACK(value.Int() == 0);
 				break;
+			}
 			case 1:
 				m_stack.Push(LOGICSTACK(LOGIC_BYTECODE::ReadInt32(m_stackData + instruction)));
 				instruction += 4;
@@ -459,11 +522,11 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				break;
 			case 24: {
 				LOGICSTACK* condition = &((LOGICSTACK*) m_stack.m_data)[--m_stack.m_n];
-				if (condition->Int()) {
+				if (condition->Int() != 0) {
 					instruction += 4;
 				}
 				else {
-					instruction += LOGIC_BYTECODE::ReadInt32(m_stackData + instruction);
+					instruction = jumpTarget(instruction);
 				}
 				if (m_stack.m_n - frameBase > 1) {
 					MYERROR::Log(::Error, "!!!ERROR!!!LOGIC: '%s' stack error %i", "if", instruction);
@@ -476,18 +539,24 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				break;
 			}
 			case 28:
-				instruction += LOGIC_BYTECODE::ReadInt32(m_stackData + instruction);
+				instruction = jumpTarget(instruction);
 				break;
 			case 29: {
 				LOGICSTACK* condition = &((LOGICSTACK*) m_stack.m_data)[--m_stack.m_n];
-				if (!condition->Int()) {
-					instruction += LOGIC_BYTECODE::ReadInt32(m_stackData + instruction);
+				const int target = jumpTarget(instruction);
+				if (m_runtimeFault)
+					break;
+				if (condition->Int() == 0) {
+					instruction = target;
 				}
 				else {
-					m_stackData[statementStart] = 28;
-					LOGIC_BYTECODE::WriteInt32(m_stackData + statementStart + 1,
-											   LOGIC_BYTECODE::ReadInt32(m_stackData + instruction) + instruction -
-												   statementStart - 1);
+					const int patch = statementStart;
+					if (patch < 0 || patch > m_stackPos - 5) {
+						RuntimeError("invalid iff patch address", patch);
+						break;
+					}
+					m_stackData[patch] = 28;
+					LOGIC_BYTECODE::WriteInt32(m_stackData + patch + 1, target - patch - 1);
 					instruction += 4;
 				}
 				statementStart = instruction;
@@ -500,8 +569,9 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				}
 				break;
 			}
-			case 30:
-				if (LOGIC_BYTECODE::ReadInt32(m_stackData + instruction) < 0) {
+			case 30: {
+				int address = LOGIC_BYTECODE::ReadInt32(m_stackData + instruction);
+				if (address < 0 || address >= m_stackPos) {
 					const char* name = "unresolved function";
 					for (const auto& fixup : m_protoFixups) {
 						if (fixup.first == instruction) {
@@ -513,10 +583,11 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				}
 				m_stack.Push(LOGICSTACK(frameBase));
 				m_stack.Push(LOGICSTACK(instruction + 4));
-				instruction = LOGIC_BYTECODE::ReadInt32(m_stackData + instruction);
+				instruction = address;
 				frameBase = m_stack.m_n;
 				statementStart = instruction;
 				break;
+			}
 			case 31: {
 				if (stackCount - frameBase > 1) {
 					MYERROR::Log(::Error, "!!!ERROR!!!LOGIC: '%s' stack error %i", "return", instruction);
@@ -554,9 +625,9 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 			}
 			case 44:
 			case 45: {
-				int value = ((LOGICSTACK*) m_stack.m_data)[m_stack.m_n - 1].Int();
-				if (operation == 44 ? value == 0 : value != 0) {
-					instruction += LOGIC_BYTECODE::ReadInt32(m_stackData + instruction);
+				const bool condition = reinterpret_cast<LOGICSTACK*>(m_stack.m_data)[stackCount - 1].Int() != 0;
+				if (operation == 44 ? !condition : condition) {
+					instruction = jumpTarget(instruction);
 				}
 				else {
 					instruction += 4;
@@ -564,30 +635,42 @@ int LOGIC::CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c)
 				break;
 			}
 			default: {
-
-				const int nativeArgs = NativeMinimumArgs(operation);
-				if (m_externalArgs[operation] < 0) {
+				if (GameDesc->m_scriptDialect == GAME_SCRIPT_GROMADA) {
+					if (!m_externalDispatch) {
+						RuntimeError("engine command requires the active map", operation);
+						break;
+					}
+					m_externalDispatch(operation);
+					break;
+				}
+				const int legacyMinimum = NativeMinimumArgs(operation);
+				const int declaredArgs = m_externalArgs[operation];
+				if (declaredArgs < 0) {
 					RuntimeError("undeclared external command", operation);
 				}
-				else if (nativeArgs < 0) {
+				else if (legacyMinimum < 0) {
 					RuntimeError("unsupported external command for script dialect", operation);
 				}
-				else if (m_externalArgs[operation] < nativeArgs) {
-					RuntimeError("external declaration has fewer arguments than native handler", operation);
+				else if (declaredArgs < legacyMinimum) {
+					RuntimeError("external declaration does not match native handler arity", operation);
 				}
-				else if (stackCount - frameBase < m_externalArgs[operation]) {
+				else if (stackCount - frameBase < declaredArgs) {
 					RuntimeError("external command argument underflow", operation);
 				}
 				if (m_runtimeFault) {
 					break;
 				}
-				if ((unsigned char) m_stackData[instruction - 1] == 84) {
+				if (!m_externalDispatch) {
+					RuntimeError("engine command requires the active map", operation);
+					break;
+				}
+				if (operation == 84) {
 					LOGICSTACK* top = &((LOGICSTACK*) m_stack.m_data)[stackCount - 1];
-					if (top->m_num == (intptr_t) p_a) {
+					if (top->m_num == p_a.m_num) {
 						result = 1;
 					}
 				}
-				ScriptExecFunc((unsigned char) m_stackData[instruction - 1]);
+				m_externalDispatch(operation);
 				break;
 			}
 			}

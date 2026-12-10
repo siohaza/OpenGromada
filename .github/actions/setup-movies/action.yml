@@ -6,10 +6,10 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7.0.1
       with:
         repository: microsoft/vcpkg
-        ref: 04a9d8e5212d01ee1dd9478eadd9caade4f8b0d4
+        ref: 17d16f55cc465c843f9d847caf27fb970079f11c
         path: dependencies/vcpkg
         persist-credentials: false
     - name: Install Linux dependency-build tools

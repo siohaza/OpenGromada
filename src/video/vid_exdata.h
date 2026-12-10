@@ -49,7 +49,6 @@ public:
 	int m_reloadTimeInVolley;
 	int m_pad;
 
-
 	int m_legacyLifeTime;
 };
 

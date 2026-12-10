@@ -1,5 +1,6 @@
 #include "game/constant.h"
 
+#include "game/game_descriptor.h"
 #include "util/myerror.h"
 #include "util/resource.h"
 
@@ -12,11 +13,13 @@ CONSTS::CONSTS(RESOURCE* p_res)
 	RESOURCE* res = p_res;
 	int ignored;
 	if (res->GoBegin(0x54534e43)) {
-		MYERROR::Log(
-			::Error,
-			// STRING: ALIEN 0x483ab8
-			"!!!ERROR!!! CNST Load Constant section not found"
-		);
+		if (!GameDesc || GameDesc->m_objSchema != GAME_OBJ_KHON_HUNTER) {
+			MYERROR::Log(
+				::Error,
+				// STRING: ALIEN 0x483ab8
+				"!!!ERROR!!! CNST Load Constant section not found"
+			);
+		}
 		return;
 	}
 	res->Read(&m_unk0x00, 4);

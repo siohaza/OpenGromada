@@ -55,6 +55,8 @@ public:
 	unsigned int GetEffectState(int p_effect) const;
 	unsigned char* SetWind(int p_force, ANGLE p_direction);
 	unsigned char* WindDirection(unsigned char* p_out);
+
+private:
 };
 
 extern GRAPH* Graph;

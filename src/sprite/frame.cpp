@@ -33,12 +33,12 @@ void* FRAME::ScalarDeletingDestructor(unsigned int p_flags)
 // FUNCTION: ALIEN 0x448af0
 FRAME::~FRAME()
 {
-	MENU* menu = &Map->m_menu;
-	if (menu->m_underCursor == this) {
-		menu->m_underCursor = 0;
-	}
-	menu->Delete(this);
+	Map->m_menu.ForgetFrame(this);
 	Map->DeletePointerToSprite(this);
+	// Empty frames are UI-only objects and are not registered in a sprite layer.
+	if (m_vid == EmptyVid) {
+		m_noRef = 0;
+	}
 }
 
 // FUNCTION: ALIEN 0x448b30
@@ -57,7 +57,6 @@ decomp_intptr FRAME::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, 
 					m_flag |= 0x200;
 				}
 				else if (GameDesc->m_menuRules == GAME_MENU_ZS1 && (ani == 6 || ani == 7)) {
-
 
 					ChangeAnimation((ani & 1) | 2);
 				}

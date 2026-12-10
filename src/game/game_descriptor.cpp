@@ -1,219 +1,35 @@
 #include "game/game_descriptor.h"
 
-#include "game/settings.h"
+#include "game/map.h"
+#include "game/map_format.h"
+#include "game/revisions/engine_revisions.h"
 #include "platform/ini.h"
 #include "platform/paths.h"
 #include "video/movie_player.h"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <charconv>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
 {
 
-const GAME_DESCRIPTOR g_games[] = {
-	{GAME_AS1,
-	 "AlienShooter",
-	 "Alien Shooter",
-	 "com.sigmateam.alienshooter",
-	 612,
-	 0x800,
-	 640,
-	 480,
-	 0,
-	 0,
-	 "as1",
-	 "AlienShooter.cfg",
-	 "objects.res",
-	 10,
-	 GAME_OBJ_AS1,
-	 GAME_SFX_AS1,
-	 GAME_SCRIPT_AS1,
-	 GAME_HUD_AS1,
-	 GAME_LAYERS_AS1,
-	 "experimental",
-	 true},
-	{GAME_ZS1,
-	 "ZombieShooter",
-	 "Zombie Shooter",
-	 "com.sigmateam.zombieshooter",
-	 640,
-	 0x1000,
-	 1024,
-	 768,
-	 1280,
-	 720,
-
-	 "zs1",
-	 "ZombieShooter.cfg",
-	 "objects.res",
-	 15,
-	 GAME_OBJ_ZS1,
-	 GAME_SFX_ZS1,
-	 GAME_SCRIPT_ZS1,
-	 GAME_HUD_ZS1,
-	 GAME_LAYERS_ZS1,
-	 "experimental",
-	 true,
-	 1024,
-	 768,
-	 GAME_MENU_ZS1,
-	 20},
-	{GAME_THESEUS,
-	 "Theseus",
-	 "Theseus - Return of the Hero",
-	 "com.sigmateam.theseus",
-	 612,
-	 0x800,
-	 640,
-	 480,
-	 0,
-	 0,
-	 "theseus",
-	 "Theseus.cfg",
-	 "objects.res",
-	 11,
-	 GAME_OBJ_AS1,
-	 GAME_SFX_THESEUS,
-	 GAME_SCRIPT_THESEUS,
-	 GAME_HUD_THESEUS,
-	 GAME_LAYERS_AS1,
-	 "experimental",
-	 true,
-	 0,
-	 0,
-	 GAME_MENU_AS1,
-	 17},
-	{GAME_CRAZY_LUNCH,
-	 "CrazyLunch",
-	 "Crazy Lunch",
-	 "com.sigmateam.crazylunch",
-	 632,
-	 0x800,
-	 800,
-	 600,
-	 0,
-	 0,
-	 "crazy-lunch",
-	 "CrazyLunch.cfg",
-	 "objects.res",
-	 12,
-	 GAME_OBJ_AS1,
-	 GAME_SFX_AS1,
-	 GAME_SCRIPT_CRAZY_LUNCH,
-	 GAME_HUD_AS1,
-	 GAME_LAYERS_AS1,
-	 "experimental",
-	 true,
-	 0,
-	 0,
-	 GAME_MENU_AS1,
-	 0,
-	 false},
-	{GAME_LAST_HOPE,
-	 "AlienShooterLastHope",
-	 "Alien Shooter - Last Hope",
-	 "com.sigmateam.alienshooterlasthope",
-	 612,
-	 0x800,
-	 640,
-	 480,
-	 0,
-	 0,
-	 "last-hope",
-	 "LastHope.cfg",
-	 "objects.res",
-	 10,
-	 GAME_OBJ_AS1,
-	 GAME_SFX_AS1,
-	 GAME_SCRIPT_AS1,
-	 GAME_HUD_AS1,
-	 GAME_LAYERS_AS1,
-	 "experimental",
-	 false},
-	{GAME_CHACKS_TEMPLE,
-	 "ChacksTemple",
-	 "Chak's Temple",
-	 "com.sigmateam.chackstemple",
-	 612,
-	 0x800,
-	 1024,
-	 768,
-	 0,
-	 0,
-	 "chacks-temple",
-	 "ChakTemple.cfg",
-	 "objects.res",
-	 0,
-	 GAME_OBJ_AS1,
-	 GAME_SFX_ZS1,
-	 GAME_SCRIPT_AS1,
-	 GAME_HUD_AS1,
-	 GAME_LAYERS_AS1,
-	 "experimental",
-	 false,
-	 0,
-	 0,
-	 GAME_MENU_AS1,
-	 0,
-	 true,
-	 "ChacksTemple.cfg"},
-	{GAME_LOCOLAND,
-	 "Locoland",
-	 "Locoland / Steamland",
-	 "com.sigmateam.locoland",
-	 68,
-	 0x800,
-	 640,
-	 480,
-	 0,
-	 0,
-	 "locoland",
-	 "Locoland.cfg",
-	 "objects.res",
-	 0,
-	 GAME_OBJ_LOCOLAND,
-	 GAME_SFX_AS1,
-	 GAME_SCRIPT_LOCOLAND,
-	 GAME_HUD_AS1,
-	 GAME_LAYERS_LOCOLAND,
-	 "unsupported",
-	 false,
-	 0,
-	 0,
-	 GAME_MENU_AS1,
-	 0,
-	 true,
-	 "steam.cfg",
-	 true,
-	 true,
-	 true,
-	 false,
-	 true,
-	 10,
-	 true,
-	 true,
-	 GAME_ENEMY_SEARCH_HASH,
-	 true,
-	 true},
-};
-
-int g_cliOverride = -1;
-bool g_probeJson = false;
-bool g_detected = false;
+const GAME_DESCRIPTOR* g_cliOverride = nullptr;
+bool g_cliEdition = false;
 std::string g_configOverride;
 std::string g_config;
 std::string g_resource = "objects.res";
 std::string g_startMap = "maps\\logo.map";
-std::string g_edition = "unspecified";
 std::string g_error;
-std::vector<const GAME_DESCRIPTOR*> g_candidates;
+std::vector<int> g_requiredVids;
 
 struct RECORD {
 	size_t m_offset;
@@ -226,7 +42,6 @@ struct RESOURCE_VIEW {
 	std::vector<unsigned char> m_bytes;
 	std::map<std::string, SECTION> m_sections;
 };
-RESOURCE_VIEW g_resourceView;
 
 uint32_t Little32(const std::vector<unsigned char>& p_bytes, size_t p_offset)
 {
@@ -237,20 +52,20 @@ uint32_t Little32(const std::vector<unsigned char>& p_bytes, size_t p_offset)
 bool Fail(const std::string& p_reason, const std::string& p_section = "DATA", size_t p_record = 0, size_t p_offset = 0)
 {
 	char position[128];
-	snprintf(position,
-			 sizeof(position),
-			 " section '%s', record %zu, byte %zu: ",
-			 p_section.c_str(),
-			 p_record,
-			 p_offset);
+	snprintf(
+		position,
+		sizeof(position),
+		" section '%s', record %zu, byte %zu: ",
+		p_section.c_str(),
+		p_record,
+		p_offset
+	);
 	g_error = "Resource '" + g_resource + "'" + position + p_reason;
 	return false;
 }
 
-bool ReadResource()
+bool ReadResource(RESOURCE_VIEW& p_view)
 {
-	g_resourceView = {};
-
 	std::string path =
 		Platform_IsAbsolutePath(g_resource.c_str()) ? g_resource : std::string(Platform_BasePath()) + g_resource;
 	FILE* file = Platform_FOpen(path.c_str(), "rb");
@@ -268,16 +83,18 @@ bool ReadResource()
 		return Fail("invalid or unsupported resource size");
 	}
 	rewind(file);
-	g_resourceView.m_bytes.resize((size_t) size);
-	bool read = fread(g_resourceView.m_bytes.data(), 1, (size_t) size, file) == (size_t) size;
+	p_view.m_bytes.resize((size_t) size);
+	bool read = fread(p_view.m_bytes.data(), 1, (size_t) size, file) == (size_t) size;
 	fclose(file);
 	if (!read) {
 		return Fail("short read");
 	}
-	const auto& bytes = g_resourceView.m_bytes;
+	const auto& bytes = p_view.m_bytes;
 	if (memcmp(bytes.data(), "RES ", 4) != 0) {
-		return Fail(memcmp(bytes.data(), "RIFF", 4) == 0 ? "RIFF DATA has no established legacy table adapter"
-														 : "expected RES container");
+		return Fail(
+			memcmp(bytes.data(), "RIFF", 4) == 0 ? "RIFF DATA has no established legacy table adapter"
+												 : "expected RES container"
+		);
 	}
 	if (memcmp(bytes.data() + 8, "DATA", 4) != 0) {
 		return Fail("expected DATA container", "DATA", 0, 8);
@@ -291,7 +108,7 @@ bool ReadResource()
 	size_t padding = 0;
 	size_t totalRecords = 0;
 	for (size_t offset = 12; offset < end;) {
-		if (g_resourceView.m_sections.size() >= 1024) {
+		if (p_view.m_sections.size() >= 1024) {
 			return Fail("too many sections for the legacy table reader", "DATA", 0, offset);
 		}
 		if (end - offset < 8) {
@@ -304,10 +121,10 @@ bool ReadResource()
 			return Fail("section exceeds container bounds", type, 0, offset + 4);
 		}
 		size_t sectionEnd = begin + length;
-		if (g_resourceView.m_sections.count(type)) {
+		if (p_view.m_sections.count(type)) {
 			return Fail("duplicate resource section", type, 0, offset);
 		}
-		SECTION& section = g_resourceView.m_sections[type];
+		SECTION& section = p_view.m_sections[type];
 		if (length < 4) {
 			return Fail("truncated section options/count", type, 0, begin);
 		}
@@ -358,9 +175,9 @@ bool ReadResource()
 	if (declaredEnd != end && declaredEnd + padding != end) {
 		return Fail("outer size disagrees with sections and their alignment", "DATA", 0, 4);
 	}
-	for (const char* type : {"OBJ ", "WEAP", "CNST", "SFX "}) {
-		auto it = g_resourceView.m_sections.find(type);
-		if (it == g_resourceView.m_sections.end() || it->second.m_records.empty()) {
+	for (const char* type : {"OBJ ", "WEAP", "SFX "}) {
+		auto it = p_view.m_sections.find(type);
+		if (it == p_view.m_sections.end() || it->second.m_records.empty()) {
 			return Fail("required nonempty section is missing", type);
 		}
 	}
@@ -370,51 +187,70 @@ bool ReadResource()
 bool SkipString(const std::vector<unsigned char>& p_bytes, size_t& p_cursor, size_t p_end)
 {
 	while (p_cursor < p_end) {
-		if (p_bytes[p_cursor++] == 0) {
+		const unsigned char c = p_bytes[p_cursor++];
+		if (c == 0) {
 			return true;
 		}
 	}
 	return false;
 }
 
-bool MatchSchema(const GAME_DESCRIPTOR& p_game, bool p_explain)
+struct RESOURCE_LAYOUT {
+	size_t m_objectIndexBytes;
+	size_t m_objectBytes;
+	size_t m_weaponBytes;
+	size_t m_sfxPrefixBytes;
+	int m_sfxStrings;
+	size_t m_cnstBytes;
+};
+
+bool MatchResourceLayout(const RESOURCE_VIEW& p_view, const RESOURCE_LAYOUT& p_layout, const char* p_profile = nullptr)
 {
-	const auto& bytes = g_resourceView.m_bytes;
+	const auto& bytes = p_view.m_bytes;
 	for (const char* type : {"OBJ ", "WEAP", "CNST", "SFX "}) {
-		const auto& records = g_resourceView.m_sections.at(type).m_records;
+		const bool required = strcmp(type, "CNST") != 0 || p_layout.m_cnstBytes != 0;
+		auto section = p_view.m_sections.find(type);
+		if (!required && section == p_view.m_sections.end()) {
+			continue;
+		}
+		if (section == p_view.m_sections.end() || section->second.m_records.empty()) {
+			if (p_profile) {
+				return Fail(std::string("does not match profile '") + p_profile + "'", type);
+			}
+			return false;
+		}
+		const auto& records = section->second.m_records;
 		for (size_t index = 0; index < records.size(); ++index) {
 			const RECORD& record = records[index];
 			size_t cursor = record.m_offset;
 			size_t end = cursor + record.m_size;
 			bool valid = true;
 			if (!strcmp(type, "OBJ ")) {
-
-				size_t fixed = p_game.m_objSchema == GAME_OBJ_ZS1        ? 700
-							   : p_game.m_objSchema == GAME_OBJ_LOCOLAND ? 624
-																		 : 692;
-				valid = record.m_size >= fixed + 2;
+				const size_t indexBytes = p_layout.m_objectIndexBytes;
+				const size_t fixed = p_layout.m_objectBytes;
+				valid = record.m_size >= indexBytes + fixed + 2;
 				if (valid) {
-					cursor += 4;
-					valid = SkipString(bytes, cursor, end) && fixed - 4 <= end - cursor;
+					cursor += indexBytes;
+					valid = SkipString(bytes, cursor, end) && fixed <= end - cursor;
 					if (valid) {
-						cursor += fixed - 4;
+						cursor += fixed;
 						valid = SkipString(bytes, cursor, end) && cursor == end;
 					}
 				}
 			}
 			else if (!strcmp(type, "WEAP")) {
-				valid = record.m_size == (size_t) p_game.m_weapRecordBytes;
+				valid = record.m_size == p_layout.m_weaponBytes;
 			}
 			else if (!strcmp(type, "CNST")) {
-				valid = records.size() == 1 && record.m_size == 104;
+				valid = records.size() == 1 && record.m_size == p_layout.m_cnstBytes;
 			}
 			else {
-				size_t prefix = p_game.m_sfxSchema == GAME_SFX_ZS1 ? 9 : p_game.m_sfxSchema == GAME_SFX_THESEUS ? 5 : 1;
-				int strings = p_game.m_sfxSchema == GAME_SFX_AS1 ? 8 : 16;
+				const size_t prefix = p_layout.m_sfxPrefixBytes;
+				const int strings = p_layout.m_sfxStrings;
 				valid = record.m_size >= prefix;
 
 				if (valid) {
-					valid = bytes[cursor + (prefix == 1 ? 0 : 4)] <= 100;
+					valid = bytes[cursor + (prefix >= 5 ? 4 : 0)] <= 100;
 				}
 				if (valid && prefix == 9) {
 					int32_t volume = (int32_t) Little32(bytes, cursor + 5);
@@ -429,14 +265,75 @@ bool MatchSchema(const GAME_DESCRIPTOR& p_game, bool p_explain)
 				}
 			}
 			if (!valid) {
-				return p_explain ? Fail(std::string("does not match profile '") + p_game.m_profileId + "'",
-										type,
-										index,
-										record.m_offset)
-								 : false;
+				if (p_profile) {
+					return Fail(
+						std::string("does not match profile '") + p_profile + "'",
+						type,
+						index,
+						record.m_offset
+					);
+				}
+				return false;
 			}
 		}
 	}
+	return true;
+}
+
+bool MatchSchema(const RESOURCE_VIEW& p_view, const GAME_DESCRIPTOR& p_game, bool p_explain)
+{
+	const auto sound = p_game.m_sfxSchema;
+	const size_t soundPrefix = sound == GAME_SFX_AS1 || sound == GAME_SFX_KHON_HUNTER ? 1
+							   : p_game.HasSfxVolume()                                ? 9
+																					  : 5;
+	const int soundStrings = sound == GAME_SFX_KHON_HUNTER ? 1 : (sound == GAME_SFX_AS1 ? 8 : 16);
+	const RESOURCE_LAYOUT layout{
+		.m_objectIndexBytes = (size_t) p_game.m_vidIndexBytes,
+		.m_objectBytes = (size_t) p_game.ObjectParameterBytes(),
+		.m_weaponBytes = (size_t) p_game.m_weapRecordBytes,
+		.m_sfxPrefixBytes = soundPrefix,
+		.m_sfxStrings = soundStrings,
+		.m_cnstBytes = p_game.m_requiresConstants ? 104u : 0u,
+	};
+	return MatchResourceLayout(p_view, layout, p_explain ? p_game.m_profileId : nullptr);
+}
+
+bool ReadRequiredVids(const INI_FILE& p_config)
+{
+	const char* value = p_config.Get("graph", "RequiredVids");
+	if (!value)
+		return true;
+	std::vector<int> ids;
+	std::string_view list(value);
+	while (!list.empty()) {
+		const size_t comma = list.find(',');
+		const std::string_view entry = list.substr(0, comma);
+		const size_t first = entry.find_first_not_of(" \t\r\n");
+		if (first != std::string_view::npos) {
+			const size_t last = entry.find_last_not_of(" \t\r\n");
+			int id = -1;
+			const auto [end, error] = std::from_chars(entry.data() + first, entry.data() + last + 1, id);
+			if (error != std::errc{} || end != entry.data() + last + 1 || !MAP::ValidVidIndex(id)) {
+				g_error = "Configuration [graph] RequiredVids contains an invalid VID: '" + std::string(entry) + "'.";
+				return false;
+			}
+			if (std::find(ids.begin(), ids.end(), id) == ids.end())
+				ids.push_back(id);
+		}
+		if (comma == std::string_view::npos)
+			break;
+		list.remove_prefix(comma + 1);
+	}
+	g_requiredVids = std::move(ids);
+	return true;
+}
+
+bool HasAsset(const std::string& p_path)
+{
+	FILE* file = Platform_FOpen(p_path.c_str(), "rb");
+	if (!file)
+		return false;
+	fclose(file);
 	return true;
 }
 
@@ -457,14 +354,17 @@ std::string Normalize(const char* p_name)
 const GAME_DESCRIPTOR* ByName(const char* p_name)
 {
 	std::string name = Normalize(p_name);
-	for (const auto& game : g_games) {
-		if (name == Normalize(game.m_profileId) || name == Normalize(game.m_className) ||
-			name == Normalize(game.m_title)) {
-			return &game;
+	if (name.empty())
+		return nullptr;
+	if (name == "khonkaadoo")
+		return &LocolandRevision();
+	for (const auto* game : BuiltInRevisions()) {
+		if (game->m_revisionId && name == Normalize(game->m_revisionId))
+			return game;
+		if (!game->m_defaultEdition && (name == Normalize(game->m_profileId) || name == Normalize(game->m_className) ||
+										name == Normalize(game->m_title) || name == Normalize(game->m_cliAlias))) {
+			return game;
 		}
-	}
-	if (name == "steamland") {
-		return &g_games[6];
 	}
 	return nullptr;
 }
@@ -472,63 +372,265 @@ const GAME_DESCRIPTOR* ByName(const char* p_name)
 bool ConfigExists(const std::string& p_name)
 {
 	std::string path = Platform_IsAbsolutePath(p_name.c_str()) ? p_name : std::string(Platform_BasePath()) + p_name;
-	FILE* file = Platform_FOpen(path.c_str(), "rb");
-	if (!file) {
+	return HasAsset(path);
+}
+
+bool SelectConfig(const GAME_DESCRIPTOR* p_explicitGame)
+{
+	if (!g_configOverride.empty()) {
+		if (ConfigExists(g_configOverride)) {
+			g_config = g_configOverride;
+			return true;
+		}
+		g_error = "Explicit configuration '" + g_configOverride + "' was not found.";
 		return false;
 	}
-	fclose(file);
+	if (ConfigExists("game.cfg")) {
+		g_config = "game.cfg";
+		return true;
+	}
+
+	std::vector<const char*> configs;
+	auto addConfigs = [&](const GAME_DESCRIPTOR& game) {
+		for (const char* name : {game.m_configName, game.m_configAlias}) {
+			if (name &&
+				std::ranges::none_of(configs, [name](const char* known) { return !SDL_strcasecmp(known, name); }) &&
+				ConfigExists(name))
+				configs.push_back(name);
+		}
+	};
+	if (p_explicitGame)
+		addConfigs(*p_explicitGame);
+	if (configs.empty()) {
+		for (const auto* game : BuiltInRevisions())
+			addConfigs(*game);
+	}
+	if (configs.size() > 1) {
+		g_error = "Multiple title configurations found. Select one with --config.\nCandidates:";
+		for (const char* name : configs)
+			g_error += std::string(" ") + name;
+		return false;
+	}
+	if (!configs.empty())
+		g_config = configs.front();
 	return true;
 }
 
-std::string Json(const std::string& p_value)
+bool ReadEngineVersion(const INI_FILE& p_config, int& p_version)
 {
-	std::string result = "\"";
-	for (unsigned char c : p_value) {
-		if (c == '"' || c == '\\') {
-			result += '\\';
-			result += (char) c;
-		}
-		else if (c < 32) {
-			char escaped[7];
-			snprintf(escaped, sizeof(escaped), "\\u%04x", c);
-			result += escaped;
-		}
-		else {
-			result += (char) c;
+	const char* declared = p_config.Get("game", "EngineVersion");
+	if (!declared)
+		declared = p_config.Get("common", "EngineVersion");
+	if (!declared)
+		declared = p_config.Get("", "EngineVersion");
+	if (!declared)
+		return true;
+
+	std::string_view value(declared);
+	value = value.substr(0, value.find_first_of(";#"));
+	const size_t last = value.find_last_not_of(" \t");
+	value = value.substr(0, last == std::string_view::npos ? 0 : last + 1);
+	const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), p_version);
+	if (error != std::errc{} || end != value.data() + value.size() || p_version <= 0) {
+		g_error = "Invalid configuration EngineVersion '" + std::string(declared) + "'.";
+		return false;
+	}
+	if (p_version == 20 || p_version == 21) {
+		g_error = "Configuration EngineVersion=" + std::to_string(p_version) + " requires an Alien Shooter 2" +
+				  (p_version == 21 ? " Remastered" : "") + " runtime.";
+		return false;
+	}
+	if (!std::ranges::any_of(BuiltInRevisions(), [p_version](const GAME_DESCRIPTOR* game) {
+			return game->m_engineVersion == p_version;
+		})) {
+		g_error = "Unsupported configuration EngineVersion=" + std::to_string(p_version) + ".";
+		return false;
+	}
+	return true;
+}
+
+const GAME_DESCRIPTOR* ConfigPackage(const INI_FILE& p_config)
+{
+	const char* package = p_config.Get("common", "Package");
+	if (package && *package) {
+		for (const auto* game : BuiltInRevisions()) {
+			if (!game->m_defaultEdition && game->m_appMetaId && !SDL_strcasecmp(package, game->m_appMetaId))
+				return game;
 		}
 	}
-	return result + '"';
+	return nullptr;
 }
 
-}
-
-const GAME_DESCRIPTOR* GameDesc = &g_games[0];
-
-void Game_SetCliOverride(GAME_ID p_id)
+bool ConfigNamesRevision(const GAME_DESCRIPTOR& p_game)
 {
-	g_cliOverride = p_id;
+	const size_t separator = g_config.find_last_of("/\\");
+	const char* leaf = separator == std::string::npos ? g_config.c_str() : g_config.c_str() + separator + 1;
+	return !SDL_strcasecmp(leaf, p_game.m_configName) ||
+		   (p_game.m_configAlias && !SDL_strcasecmp(leaf, p_game.m_configAlias));
 }
+
+const GAME_DESCRIPTOR* ConfigFilenameProfile()
+{
+	const GAME_DESCRIPTOR* match = nullptr;
+	for (const auto* game : BuiltInRevisions()) {
+		if (!game->m_defaultEdition && ConfigNamesRevision(*game)) {
+			if (match)
+				return nullptr;
+			match = game;
+		}
+	}
+	return match;
+}
+
+const GAME_DESCRIPTOR* DefaultEdition(const GAME_DESCRIPTOR* p_game)
+{
+	return p_game && p_game->m_defaultEdition ? p_game->m_defaultEdition : p_game;
+}
+
+std::string MapScriptBase(std::string_view p_path)
+{
+	const auto separator = p_path.find_last_of("/\\");
+	const auto extension = p_path.find_last_of('.');
+	return std::string(p_path.substr(
+		0,
+		extension != std::string_view::npos && (separator == std::string_view::npos || extension > separator)
+			? extension
+			: p_path.size()
+	));
+}
+
+void NarrowByStartupFiles(std::vector<const GAME_DESCRIPTOR*>& p_candidates, const char* p_override)
+{
+	if (p_candidates.size() < 2)
+		return;
+	const char* path = p_override ? p_override : p_candidates.front()->m_defaultMap;
+	if (!p_override &&
+		std::ranges::any_of(p_candidates, [path](const auto* game) { return strcmp(path, game->m_defaultMap) != 0; }))
+		return;
+
+	if (HasAsset(path)) {
+		RESOURCE map;
+		MAP_HEADER header;
+		if (!map.OpenForRead(STRING(path), 0x2050414d)) {
+			const bool old = map.GoBegin(0x48505247) != 0;
+			if (map.Good() && !map.GoBegin(0x44414548) && header.Read(map, old, INT_MAX)) {
+				std::erase_if(p_candidates, [&](const auto* game) {
+					return header.version > game->m_maximumMapVersion;
+				});
+			}
+		}
+	}
+}
+
+const GAME_DESCRIPTOR* DetectResourceProfile(
+	const INI_FILE& p_config,
+	int p_version,
+	const char* p_resource,
+	const char* p_startMap
+)
+{
+	const GAME_DESCRIPTOR& gromada = GromadaRevision();
+	if (ConfigNamesRevision(gromada) && HasAsset(gromada.m_resourceName))
+		return &gromada;
+
+	std::vector<const GAME_DESCRIPTOR*> candidates;
+	std::map<std::string, RESOURCE_VIEW> resources;
+	std::string readError;
+	for (const auto* game : BuiltInRevisions()) {
+		if (game->m_defaultEdition || (p_version && game->m_engineVersion != p_version))
+			continue;
+		g_resource = p_resource ? p_resource : game->m_resourceName;
+		auto [entry, added] = resources.try_emplace(g_resource);
+		if (added && !ReadResource(entry->second)) {
+			if (readError.empty() || HasAsset(g_resource))
+				readError = g_error;
+			entry->second = {};
+		}
+		if (!entry->second.m_sections.empty() && MatchSchema(entry->second, *game, false))
+			candidates.push_back(game);
+	}
+	if (std::ranges::any_of(candidates, [](const auto* game) { return ConfigNamesRevision(*game); })) {
+		std::erase_if(candidates, [](const auto* game) { return !ConfigNamesRevision(*game); });
+	}
+	NarrowByStartupFiles(candidates, p_startMap);
+	if (candidates.size() > 1) {
+		std::vector<const GAME_DESCRIPTOR*> confirmed;
+		for (const auto* game : candidates) {
+			if (game->m_selectEdition) {
+				if (const auto* edition = game->m_selectEdition(p_config))
+					confirmed.push_back(edition);
+			}
+		}
+		if (!confirmed.empty())
+			candidates = std::move(confirmed);
+	}
+	if (candidates.size() == 1) {
+		const auto* game = candidates.front();
+		g_error.clear();
+		if (game->m_selectEdition) {
+			if (const auto* edition = game->m_selectEdition(p_config))
+				return edition;
+		}
+		return game;
+	}
+	if (!candidates.empty()) {
+		g_error =
+			"Ambiguous game data. Select a title with --game or supply its configuration with --config.\nCandidates:";
+		for (const auto* game : candidates)
+			g_error += std::string(" ") + game->m_profileId;
+		return nullptr;
+	}
+	if (std::ranges::none_of(resources, [](const auto& item) { return !item.second.m_sections.empty(); }) &&
+		!readError.empty()) {
+		g_error = readError;
+		return nullptr;
+	}
+	if (p_version) {
+		g_error = "No resource schema for EngineVersion=" + std::to_string(p_version) + " matches the available data.";
+	}
+	else
+		g_error = "No implemented resource schema matches these tables.";
+	return nullptr;
+}
+
+}
+
+const GAME_DESCRIPTOR* GameDesc = &AlienShooterRevision();
+
 bool Game_SetCliOverride(const char* p_name)
 {
 	const GAME_DESCRIPTOR* game = ByName(p_name);
 	if (!game) {
 		return false;
 	}
-	g_cliOverride = game->m_id;
+	g_cliOverride = game;
+	g_cliEdition = game->m_revisionId && Normalize(game->m_revisionId) == Normalize(p_name);
 	return true;
+}
+
+std::string Game_Choices()
+{
+	std::string choices;
+	for (const auto* game : BuiltInRevisions()) {
+		const char* id = game->m_revisionId ? game->m_revisionId : game->m_profileId;
+		if (game->m_defaultEdition && !strcmp(id, game->m_defaultEdition->m_profileId))
+			continue;
+		if (!choices.empty())
+			choices += ", ";
+		choices += id;
+	}
+	return choices;
+}
+
+const char* Game_RevisionId()
+{
+	return GameDesc->m_revisionId ? GameDesc->m_revisionId : GameDesc->m_profileId;
 }
 void Game_SetConfigOverride(const char* p_name)
 {
 	g_configOverride = p_name ? p_name : "";
 }
-void Game_SetProbeJson(bool p_enabled)
-{
-	g_probeJson = p_enabled;
-}
-bool Game_WantsProbeJson()
-{
-	return g_probeJson;
-}
+
 const char* Game_ConfigName()
 {
 	return g_config.c_str();
@@ -541,180 +643,129 @@ const char* Game_StartMap()
 {
 	return g_startMap.c_str();
 }
-const char* Game_Edition()
+
+std::span<const int> Game_RequiredVids()
 {
-	return g_edition.c_str();
+	return g_requiredVids;
+}
+
+std::string Game_FindMapScript(const char* p_mapName)
+{
+	const std::string path(p_mapName);
+	const std::string base = MapScriptBase(path);
+	const std::string compiled = base + ".lgd";
+	const std::string source = base + ".lgc";
+	if (HasAsset(source))
+		return source;
+	return HasAsset(compiled) ? compiled : std::string{};
 }
 
 bool Game_Detect()
 {
 	g_error.clear();
-	g_candidates.clear();
-	g_detected = false;
-	g_resourceView = {};
+	g_requiredVids.clear();
 	g_config.clear();
 	g_resource = "objects.res";
 	g_startMap = "maps\\logo.map";
-	g_edition = "unspecified";
-	const GAME_DESCRIPTOR* explicitGame = nullptr;
-	for (const auto& game : g_games) {
-		if (game.m_id == g_cliOverride) {
-			explicitGame = &game;
+
+	const auto* explicitGame = g_cliOverride;
+	if (!SelectConfig(explicitGame))
+		return false;
+
+	INI_FILE config;
+	if (!g_config.empty()) {
+		const std::string path =
+			Platform_IsAbsolutePath(g_config.c_str()) ? g_config : std::string(Platform_BasePath()) + g_config;
+		if (!config.Load(path.c_str())) {
+			g_error = "Could not read configuration '" + g_config + "'.";
+			return false;
 		}
 	}
-	const GAME_DESCRIPTOR* configGame = nullptr;
-	if (!g_configOverride.empty()) {
-		g_config = g_configOverride;
-		if (!ConfigExists(g_config)) {
-			g_error = "Explicit configuration '" + g_config + "' was not found.";
-		}
+	int version = 0;
+	if (!ReadEngineVersion(config, version))
+		return false;
+
+	const auto* package = ConfigPackage(config);
+	const char* titleValue = config.Get("common", "Title");
+	const auto* title = ByName(titleValue);
+	const bool titlePinsEdition =
+		title && title->m_revisionId && Normalize(titleValue) == Normalize(title->m_revisionId);
+	if (titlePinsEdition && g_cliEdition && title != explicitGame &&
+		DefaultEdition(title) == DefaultEdition(explicitGame)) {
+		g_error = "Configuration identifies revision '" + std::string(title->m_revisionId) +
+				  "' and contradicts revision '" + explicitGame->m_revisionId + "'.";
+		return false;
 	}
-	else if (ConfigExists("game.cfg")) {
-		g_config = "game.cfg";
+	if (package && title && DefaultEdition(package) != DefaultEdition(title)) {
+		g_error =
+			"Configuration package '" + std::string(package->m_title) + "' contradicts title '" + title->m_title + "'.";
+		return false;
+	}
+	const auto* configGame = title ? title : package;
+	if (configGame && explicitGame && DefaultEdition(configGame) != DefaultEdition(explicitGame)) {
+		g_error = "Configuration identifies " + std::string(configGame->m_title) + " and contradicts profile '" +
+				  explicitGame->m_profileId + "'.";
+		return false;
+	}
+	const GAME_DESCRIPTOR* pick = explicitGame ? explicitGame : (configGame ? configGame : ConfigFilenameProfile());
+	if (pick && version && version != pick->m_engineVersion) {
+		g_error = "Configuration EngineVersion=" + std::to_string(version) + " contradicts profile '" +
+				  pick->m_profileId + "'. Check the selected configuration.";
+		return false;
+	}
+	const char* resourceName = config.Get("game", "Resource");
+	if (resourceName && !*resourceName)
+		resourceName = nullptr;
+	const char* startMap = config.Get("game", "StartMap");
+	if (startMap && !*startMap)
+		startMap = nullptr;
+	if (!ReadRequiredVids(config))
+		return false;
+	if (pick) {
+		const auto* base = DefaultEdition(pick);
+		const auto* edition = base->m_selectEdition ? base->m_selectEdition(config) : nullptr;
+		if (edition) {
+			const auto* requested = g_cliEdition ? explicitGame : titlePinsEdition ? title : nullptr;
+			const bool sameRevision = requested && edition && requested->m_revisionId && edition->m_revisionId &&
+									  Normalize(requested->m_revisionId) == Normalize(edition->m_revisionId);
+			const bool sameFamily = requested && edition && DefaultEdition(requested) == DefaultEdition(edition);
+			if (requested && requested != edition && !sameRevision && !sameFamily) {
+				g_error = "Configuration identifies revision '" + std::string(edition->m_revisionId) +
+						  "' and contradicts revision '" + requested->m_revisionId + "'.";
+				return false;
+			}
+			pick = edition;
+		}
+		else if (titlePinsEdition && !g_cliEdition)
+			pick = title;
+		g_resource = resourceName ? resourceName : pick->m_resourceName;
+		if (pick->m_id != GAME_GROMADA) {
+			RESOURCE_VIEW resource;
+			if (!ReadResource(resource) || !MatchSchema(resource, *pick, true))
+				return false;
+		}
 	}
 	else {
-		size_t configCount = 0;
-		auto findConfigs = [&](const GAME_DESCRIPTOR& game) {
-			bool candidate = false;
-			for (const char* name : {game.m_configName, game.m_configAlias}) {
-				if (name && ConfigExists(name)) {
-					++configCount;
-					g_config = name;
-					candidate = true;
-				}
-			}
-			if (candidate) {
-				g_candidates.push_back(&game);
-			}
-		};
-		if (explicitGame) {
-			findConfigs(*explicitGame);
-		}
-		if (!configCount) {
-			for (const auto& game : g_games) {
-				findConfigs(game);
-			}
-		}
+		pick = DetectResourceProfile(config, version, resourceName, startMap);
+		if (!pick)
+			return false;
+	}
 
-		if (configCount > 1) {
-			g_error = "Multiple title configurations found; select one with --config.";
-			g_config.clear();
-		}
-	}
-	if (g_error.empty()) {
-		g_candidates.clear();
-		INI_FILE config;
-		if (!g_config.empty()) {
-			std::string path =
-				Platform_IsAbsolutePath(g_config.c_str()) ? g_config : std::string(Platform_BasePath()) + g_config;
-			config.Load(path.c_str());
-			const char* value = config.Get("game", "Resource");
-			if (value && *value) {
-				g_resource = value;
-			}
-			value = config.Get("game", "StartMap");
-			if (value && *value) {
-				g_startMap = value;
-			}
-			configGame = ByName(config.Get("common", "Title"));
-			if (!configGame) {
-				std::string leaf = g_config.substr(g_config.find_last_of("/\\") + 1);
-				for (const auto& game : g_games) {
-					if (!SDL_strcasecmp(leaf.c_str(), game.m_configName) ||
-						(game.m_configAlias && !SDL_strcasecmp(leaf.c_str(), game.m_configAlias))) {
-						configGame = &game;
-					}
-				}
-			}
-			if (config.Get("common", "Steam")) {
-				g_edition = "steam";
-			}
-		}
-		if (ReadResource()) {
-			for (const auto& game : g_games) {
-				if (MatchSchema(game, false)) {
-					g_candidates.push_back(&game);
-				}
-			}
-			const GAME_DESCRIPTOR* pick = explicitGame ? explicitGame : configGame;
-			if (pick) {
-				if (!MatchSchema(*pick, true)) {
-					pick = nullptr;
-				}
-			}
-			else if (g_candidates.size() == 1) {
-				pick = g_candidates[0];
-			}
-			else if (g_candidates.empty()) {
-				g_error = "No implemented AS1-family resource schema matches these tables. AS2-family games are "
-						  "outside this runtime.";
-			}
-			else {
-				g_error = "Ambiguous game data; select a title with --game or supply its configuration with --config.";
-			}
-			if (pick) {
-				int engine =
-					config.GetInt("game",
-								  "EngineVersion",
-								  config.GetInt("common", "EngineVersion", config.GetInt("", "EngineVersion", 0)));
-				if (engine && engine != pick->m_engineVersion) {
-					g_error = "Configuration EngineVersion=" + std::to_string(engine) + " contradicts profile '" +
-							  pick->m_profileId + "'.";
-				}
-				else {
-					GameDesc = pick;
-					g_detected = true;
-					Platform_SetPrefApp(pick->m_className);
-				}
-			}
-		}
-	}
-	if (!g_detected && !g_probeJson) {
-		std::string message = g_error;
-		if (!g_candidates.empty()) {
-			message += "\nCandidates:";
-			for (const auto* game : g_candidates) {
-				message += std::string(" ") + game->m_profileId;
-			}
-		}
-		fprintf(stderr, "%s\n", message.c_str());
-		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Game Data Detection", message.c_str(), nullptr);
-	}
-	return g_detected;
+	g_resource = resourceName ? resourceName : pick->m_resourceName;
+	g_startMap = startMap ? startMap : pick->m_defaultMap;
+	GameDesc = pick;
+	Platform_SetPrefApp(pick->m_className);
+	return true;
+}
+
+const char* Game_DetectionError()
+{
+	return g_error.c_str();
 }
 
 bool Game_RuntimeAvailable()
 {
-	return GameDesc && GameDesc->m_runtimeEnabled && (!GameDesc->m_nativeMoviePlayback || MoviePlayer::Available());
-}
-
-void Game_PrintProbeJson()
-{
-	printf("{\"detected\":%s,\"profile\":%s,\"edition\":%s,\"engineVersion\":%d,\"status\":%s,\"runtimeEnabled\":%s,"
-		   "\"dataDirectory\":%s,\"config\":%s,\"resource\":%s,\"startMap\":%s,\"candidates\":[",
-		   g_detected ? "true" : "false",
-		   g_detected ? Json(GameDesc->m_profileId).c_str() : "null",
-		   Json(g_edition).c_str(),
-		   g_detected ? GameDesc->m_engineVersion : 0,
-		   g_detected ? Json(GameDesc->m_status).c_str() : "null",
-		   g_detected && Game_RuntimeAvailable() ? "true" : "false",
-		   Json(Platform_BasePath()).c_str(),
-		   Json(g_config).c_str(),
-		   Json(g_resource).c_str(),
-		   Json(g_startMap).c_str());
-	for (size_t i = 0; i < g_candidates.size(); ++i) {
-		printf("%s%s", i ? "," : "", Json(g_candidates[i]->m_profileId).c_str());
-	}
-	printf("],\"sections\":{");
-	bool first = true;
-	for (const auto& item : g_resourceView.m_sections) {
-		printf("%s%s:{\"records\":%zu}", first ? "" : ",", Json(item.first).c_str(), item.second.m_records.size());
-		first = false;
-	}
-	printf("},\"moviePlaybackAvailable\":%s,\"rendererRequested\":%s,\"gpuDriverRequested\":%s,\"rendererSelected\":"
-		   "null,\"error\":%s}\n",
-		   MoviePlayer::Available() ? "true" : "false",
-		   Json(Settings_RendererName()).c_str(),
-		   Settings_GPUDriver() ? Json(Settings_GPUDriver()).c_str() : "null",
-		   g_error.empty() ? "null" : Json(g_error).c_str());
+	if (!GameDesc)
+		return false;
+	return GameDesc->m_runtimeEnabled && (!GameDesc->m_nativeMoviePlayback || MoviePlayer::Available());
 }

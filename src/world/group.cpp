@@ -61,6 +61,8 @@ void GROUP::DrawNumber(int p_n)
 // FUNCTION: ALIEN 0x43aca0
 void GROUP::Insert(SPRITE* p_sprite)
 {
+	if (!p_sprite)
+		return;
 	float x;
 	if (m_n) {
 		x = p_sprite->m_x;

@@ -3,8 +3,6 @@
 
 class SPRITE;
 
-
-
 void DrawRtsMinimap(const SPRITE* p_frame);
 
 #endif

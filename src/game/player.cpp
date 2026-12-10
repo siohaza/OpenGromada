@@ -77,23 +77,6 @@ int PLAYER::Save(STREAM* p_stream) const
 	return Map->m_saveSpriteIds.Write(p_stream, m_flagman.m_ptr);
 }
 
-// FUNCTION: ALIEN 0x413440
-void PLAYER::Load(STREAM* p_stream)
-{
-	MAN* man = (MAN*) Map->ReadPointer(p_stream);
-	if (man == (MAN*) -1) {
-		Map->m_logic.RuntimeError("invalid or truncated PLAY sprite reference");
-		return;
-	}
-	if (man) {
-		++man->m_noRef;
-	}
-	if (m_flagman) {
-		((SPRITE*) m_flagman)->ReleaseRef();
-	}
-	m_flagman.m_ptr = man;
-}
-
 // FUNCTION: ALIEN 0x4134c0
 STRING PLAYER::GetMouseTipsString() const
 {

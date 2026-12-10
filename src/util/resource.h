@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 class FILTER;
+class RELATION;
 
 // VTABLE: ALIEN 0x47a2d8
 
@@ -34,7 +35,6 @@ public:
 	FILE* m_file;    // 0x38
 	int m_type;      // 0x3c
 
-
 	bool m_readOnly;
 	bool m_failed;
 	int m_readBegin;
@@ -42,6 +42,7 @@ public:
 	int m_recordIndex;
 	int m_fileEnd;
 	int m_containerType = 0;
+	const RELATION* m_restoreRelation = nullptr;
 
 	bool Good() const { return !m_failed; }
 	int Remaining() const;

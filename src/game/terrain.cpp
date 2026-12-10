@@ -35,8 +35,8 @@ void TERRAIN::AddHpPerSecond(int p_hp)
 		int hp = m_unk0x54;
 		if (hp > 0) {
 			int v = p_hp + hp;
-			if (v > m_vid->m_maxHp[(m_flag >> 11) & 3]) {
-				v = m_vid->m_maxHp[(m_flag >> 11) & 3];
+			if (v > MaxHp()) {
+				v = MaxHp();
 			}
 			ChangeHp(v);
 		}
@@ -51,12 +51,15 @@ decomp_intptr TERRAIN::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b
 		SPRITE::Action(0xc8, p_a, p_b, p_c);
 		STREAM* stream = (STREAM*) p_a;
 		RESOURCE* resource = dynamic_cast<RESOURCE*>(stream);
-		if ((resource && !resource->Good()) || Map->m_logic.m_runtimeFault) return 0;
+		if ((resource && !resource->Good()) || Map->m_logic.m_runtimeFault)
+			return 0;
 
 		unsigned char obsolete[2] = {};
 		if (!stream || stream->Read(obsolete, (p_b > 7) + 1)) {
-			if (resource) resource->Fail("truncated TERRAIN compact record");
-			else Map->m_logic.RuntimeError("truncated TERRAIN compact record");
+			if (resource)
+				resource->Fail("truncated TERRAIN compact record");
+			else
+				Map->m_logic.RuntimeError("truncated TERRAIN compact record");
 		}
 		break;
 	}
@@ -72,7 +75,7 @@ decomp_intptr TERRAIN::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b
 // FUNCTION: ALIEN 0x44bf10
 int TERRAIN::Repair(int p_full)
 {
-	ChangeHp(m_vid->m_maxHp[(m_flag >> 11) & 3]);
+	ChangeHp(MaxHp());
 	VID* vid = m_vid;
 	VID* linkVid = vid->m_unk0x5c;
 	if (linkVid && (!m_child || m_child->m_vid != linkVid) && p_full) {

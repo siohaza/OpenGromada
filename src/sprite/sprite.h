@@ -1,6 +1,8 @@
 #ifndef SPRITE_H
 #define SPRITE_H
 
+#include <functional>
+
 #include "sprite/act.h"
 #include "ui/ui_scaling.h"
 #include "util/angle.h"
@@ -8,7 +10,11 @@
 #include "util/myerror.h"
 #include "video/vid.h"
 
+#include <array>
+#include <memory>
+
 class EX_SPRITE_DATA;
+class SPRITE_SAVE_IDS;
 class STRING;
 class SPRITE;
 
@@ -69,6 +75,7 @@ public:
 	PTR_SPRITE m_unk0x6c;      // 0x6c
 	int m_uiScale;
 	int m_invulnerable;
+	bool m_destroying = false;
 
 	void DrawRectangle();
 	float UIDrawScale() const;
@@ -128,6 +135,8 @@ public:
 	void InvisibleOff();
 	void ChangeAnimation(int p_ani);
 	void SetGamma(const GAMMA& p_gamma);
+	unsigned int DataArmy() const;
+	int MaxHp() const { return m_vid->m_maxHp[DataArmy()]; }
 	int AddLink(SPRITE* p_sprite);
 	int AddLinkToLast(SPRITE* p_sprite);
 	void BreakLink();
@@ -190,6 +199,9 @@ public:
 	int CanAttackThisSprite(SPRITE* p_sprite);
 	int Attack(SPRITE* p_target);
 	void Move(SPRITE* p_goal);
+
+private:
+	int m_originalArmy = 0;
 };
 
 inline int SPRITE::ReleaseRef()

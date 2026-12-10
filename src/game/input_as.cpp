@@ -377,7 +377,7 @@ int INPUT_AS::ProcessEvent(const SDL_Event& p_event)
 	return 0;
 }
 
-void INPUT_AS::ApplyGamepad(unsigned int p_delta)
+void INPUT_AS::ApplyGamepad(unsigned int p_delta, bool p_enabled)
 {
 	PLATFORM_GAMEPAD_STATE state = Platform_GamepadState();
 	const bool generationChanged = state.m_generation != s_gamepadGeneration;
@@ -389,7 +389,7 @@ void INPUT_AS::ApplyGamepad(unsigned int p_delta)
 		s_rightTriggerHeld = false;
 		ComposeHeldInput(this);
 	}
-	if (!state.m_connected || !Map || !(Map->m_flag & 8)) {
+	if (!p_enabled || !state.m_connected || !Map || !(Map->m_flag & 8)) {
 		s_gamepadHeld = 0;
 		s_previousGamepadButtons = state.m_buttons;
 		s_leftTriggerHeld = false;

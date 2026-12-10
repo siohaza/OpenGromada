@@ -1,18 +1,25 @@
 #include "sprite/stext.h"
 
 #include "game/map.h"
+#include "game/game_descriptor.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
 #include "misc.h"
+#include "platform/render.h"
 #include "ui/text_encoding.h"
 #include "util/profile.h"
 #include "util/stream.h"
 #include "video/vid.h"
 
+#include <algorithm>
+#include <climits>
+#include <cmath>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <vector>
 
 // FUNCTION: ALIEN 0x40ed40
 STEXT::STEXT(VID* p_vid, float p_x, float p_y, float p_z, ANGLE p_dir, SPRITE* p_parent)
@@ -35,121 +42,140 @@ void* STEXT::ScalarDeletingDestructor(unsigned int p_flags)
 	return result;
 }
 
+template <typename Visitor>
+static void VisitText(const char* p_text, int p_units, VID* p_font, Visitor p_visit)
+{
+	const size_t size = strlen(p_text);
+	for (size_t offset = 0; offset < size && p_units > 0; --p_units) {
+		const size_t start = offset;
+		auto [glyph, bytes] = TEXT_ENCODING::DecodeUnit(p_text, size, offset);
+		offset += bytes;
+		if (glyph == '<' && !strncmp(p_text + start, "<Font=", 6)) {
+			const char* value = p_text + start + 6;
+			const char* close = strchr(value, '>');
+			if (close) {
+				const long index = strtol(value, nullptr, 0);
+				p_font = index >= 0 && index < Map->m_noVid && Map->m_vids[index] ? Map->m_vids[index] : EmptyVid;
+				const size_t end = size_t(close - p_text) + 1;
+				while (offset < end) {
+					offset += TEXT_ENCODING::DecodeUnit(p_text, size, offset).m_bytes;
+					--p_units;
+				}
+				continue;
+			}
+		}
+		if (glyph == 27 && p_units > 1 && offset < size) {
+			const auto [index, length] = TEXT_ENCODING::DecodeUnit(p_text, size, offset);
+			offset += length;
+			--p_units;
+			p_font = index < Map->m_noVid && Map->m_vids[index] ? Map->m_vids[index] : EmptyVid;
+			continue;
+		}
+		p_visit(*p_font, glyph);
+	}
+}
+
 // FUNCTION: ALIEN 0x448ba0
 void STEXT::Draw()
 {
 	VID* vid = m_vid;
-	if (vid && vid != EmptyVid && (int) vid->m_noDir > 126) {
-		int saveCadr = m_noCadr;
-		float saveX = m_x;
-		float saveY = m_y;
-		VID* font = vid;
-		float uiScale = UIDrawScale();
-		if ((m_flag & 0x70) == 0x60) {
-			char* value;
-			m_text = *(STRING*) Map->GetVariableStr(&value, STRING(m_textId.m_str));
-			if (value != STRING::EMPTY) {
-				operator delete(value);
-			}
+	if (!vid || vid == EmptyVid || vid->m_noDir <= 126) {
+		((GRAPH_CORE*) Graph)->PutsXY(m_x, m_y, m_text.m_str, COLOR((int) 0xffffffff));
+		return;
+	}
+
+	if ((m_flag & 0x70) == 0x60) {
+		char* value;
+		const STRING resolved = *(STRING*) Map->GetVariableStr(&value, STRING(m_textId.m_str));
+		if (value != STRING::EMPTY) {
+			operator delete(value);
+		}
+		if (*resolved.m_str || !*m_text.m_str) {
+			m_text = resolved;
 			CalcTextProperty();
 		}
-		if (strcmp(m_text.m_str, empty_str)) {
-			if (m_flag & 1) {
-				m_x = m_x - (float) (m_cols - 1) * m_vid->m_footprintWidth * uiScale * 0.5f;
-			}
-			else if (m_flag & 2) {
-				m_x = m_x - ((float) (m_cols - 1) * m_vid->m_footprintWidth + m_vid->m_unk0x384) * uiScale;
-			}
-			else {
-				m_x = m_vid->m_unk0x384 * uiScale + m_x;
-			}
-			if (m_flag & 8) {
-				m_y = m_y - (float) (m_rows - 1) * m_vid->m_footprintHeight * uiScale * 0.5f;
-			}
-			else if (m_flag & 4) {
-				m_y = m_y - ((float) (m_rows - 1) * m_vid->m_footprintHeight + m_vid->m_unk0x388) * uiScale;
-			}
-			else {
-				m_y = m_vid->m_unk0x388 * uiScale + m_y;
-			}
-			float lineX = m_x - m_vid->m_footprintWidth * uiScale;
-			size_t textSize = strlen(m_text.m_str);
-			size_t offset = 0;
-			int logical = 0;
-			while (offset < textSize && logical < m_len) {
-				size_t unitStart = offset;
-				TEXT_ENCODING::UNIT unit = TEXT_ENCODING::DecodeUnit(m_text.m_str, textSize, offset);
-				unsigned char c = unit.m_glyph;
-				offset += unit.m_bytes ? unit.m_bytes : 1;
-				++logical;
-				if (c == 10) {
-					m_y = font->m_footprintHeight * uiScale + m_y;
-					m_x = lineX;
-				}
-				else if (c == 13) {
-					m_x = lineX;
-				}
-				else if (c == 9) {
-					m_x = font->m_footprintWidth * uiScale * 7.0f + m_x;
-				}
-				else if (
-					c == '<' && !strncmp(
-									m_text.m_str + unitStart,
-									// STRING: ALIEN 0x4847e4
-									"<Font=",
-									strlen("<Font=")
-								)
-				) {
-					const char* value = m_text.m_str + unitStart + strlen("<Font=");
-					int idx = (int) strtol(value, 0, 0);
-					if (idx >= 0 && idx < Map->m_noVid && Map->m_vids[idx]) {
-						font = Map->m_vids[idx];
-					}
-					else {
-						font = EmptyVid;
-					}
-					m_x = m_x - font->m_footprintWidth * uiScale;
-					const char* close = strchr(value, '>');
-					if (close) {
-						size_t closeOffset = (size_t) (close - m_text.m_str);
-						while (offset <= closeOffset) {
-							TEXT_ENCODING::UNIT skipped = TEXT_ENCODING::DecodeUnit(m_text.m_str, textSize, offset);
-							offset += skipped.m_bytes ? skipped.m_bytes : 1;
-							++logical;
-						}
-					}
-				}
-				else {
-					if (c == 27 && logical < m_len && offset < textSize) {
-						TEXT_ENCODING::UNIT next = TEXT_ENCODING::DecodeUnit(m_text.m_str, textSize, offset);
-						int idx = next.m_glyph;
-						offset += next.m_bytes ? next.m_bytes : 1;
-						++logical;
-						if (idx >= 0 && idx < Map->m_noVid && Map->m_vids[idx]) {
-							font = Map->m_vids[idx];
-						}
-						else {
-							font = EmptyVid;
-						}
-						m_x = m_x - font->m_footprintWidth * uiScale;
-					}
-					else if (c >= 0x20) {
-						m_noCadr = c;
-						font->Draw(this);
-					}
-				}
-				m_x = font->m_footprintWidth * uiScale + m_x;
-			}
-			m_x = saveX;
-			m_y = saveY;
-			m_noCadr = saveCadr;
+	}
+	if (!*m_text.m_str)
+		return;
+	const int saveCadr = m_noCadr;
+	const float saveX = m_x, saveY = m_y;
+	const float uiScale = UIDrawScale();
+	const auto scaleX = [=](const VID& p_font) { return p_font.m_gammaR * uiScale; };
+	const auto advance = [=](const VID& p_font, unsigned char p_glyph) {
+		if (p_font.HasGlyphWidths()) {
+			const int units = p_glyph >= 32 ? p_font.GlyphWidth(p_glyph) : p_font.m_unk0x2f6;
+			return units * std::fabs(scaleX(p_font)) * (p_glyph == '\t' ? 8.0f : 1.0f);
 		}
+		return p_font.m_footprintWidth * uiScale * (p_glyph == '\t' ? 8.0f : 1.0f);
+	};
+
+	bool proportional = vid->HasGlyphWidths();
+	float maxWidth = 0, lineWidth = 0;
+	if (proportional || strpbrk(m_text.m_str, "<\x1b")) {
+		VisitText(m_text.m_str, INT_MAX, vid, [&](const VID& p_font, unsigned char p_glyph) {
+			proportional |= p_font.HasGlyphWidths();
+			if (p_glyph == '\n' || p_glyph == '\r') {
+				maxWidth = std::max(maxWidth, lineWidth);
+				lineWidth = 0;
+			}
+			else {
+				lineWidth += advance(p_font, p_glyph);
+			}
+		});
+		maxWidth = std::max(maxWidth, lineWidth);
+	}
+	if (proportional) {
+		if (m_flag & 1)
+			m_x -= maxWidth * 0.5f;
+		else if (m_flag & 2)
+			m_x -= maxWidth;
 	}
 	else {
-		COLOR white;
-		white.m_value = 0xffffffff;
-		((GRAPH_CORE*) Graph)->PutsXY(m_x, m_y, (char*) (const char*) m_text, white);
+		if (m_flag & 1)
+			m_x -= (m_cols - 1) * vid->m_footprintWidth * uiScale * 0.5f;
+		else if (m_flag & 2)
+			m_x -= ((m_cols - 1) * vid->m_footprintWidth + vid->m_unk0x384) * uiScale;
+		else
+			m_x += vid->m_unk0x384 * uiScale;
 	}
+	if (m_flag & 8)
+		m_y -= (m_rows - 1) * vid->m_footprintHeight * uiScale * 0.5f;
+	else if (m_flag & 4)
+		m_y -= ((m_rows - 1) * vid->m_footprintHeight + vid->m_unk0x388) * uiScale;
+	else
+		m_y += vid->m_unk0x388 * uiScale;
+
+	const float lineStart = m_x - (proportional ? 0 : vid->m_footprintWidth * uiScale);
+	VisitText(m_text.m_str, m_len, vid, [&](VID& p_font, unsigned char p_glyph) {
+		if (p_glyph == '\n' || p_glyph == '\r') {
+			if (p_glyph == '\n')
+				m_y += p_font.m_footprintHeight * uiScale;
+			m_x = lineStart + (proportional ? 0 : p_font.m_footprintWidth * uiScale);
+			return;
+		}
+		if (p_glyph >= 32) {
+			const float penX = m_x;
+			if (proportional) {
+				if (p_font.HasGlyphWidths()) {
+					const float glyphScale = scaleX(p_font);
+					const int halfCell = p_font.m_unk0x2f6 / 2;
+					const int textureWidth = std::min<int>(p_font.GlyphWidth(p_glyph), p_font.m_unk0x2f6);
+					m_x += (glyphScale >= 0 ? halfCell : halfCell - textureWidth) * glyphScale;
+				}
+				else {
+					m_x += p_font.m_unk0x384 * uiScale;
+				}
+			}
+			m_noCadr = p_glyph;
+			p_font.Draw(this);
+			m_x = penX;
+		}
+		m_x += advance(p_font, p_glyph);
+	});
+
+	m_x = saveX;
+	m_y = saveY;
+	m_noCadr = saveCadr;
 }
 
 // FUNCTION: ALIEN 0x448ff0

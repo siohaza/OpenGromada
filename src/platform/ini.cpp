@@ -96,7 +96,8 @@ bool INI_FILE::Load(const char* p_path)
 		}
 
 		m_sections.back().m_entries.push_back(
-			Entry{Trim(p, eq), Trim(eq + 1, end), std::string(eq + 1, (size_t) (end - eq - 1))});
+			Entry{Trim(p, eq), Trim(eq + 1, end), std::string(eq + 1, (size_t) (end - eq - 1))}
+		);
 	}
 
 	fclose(file);

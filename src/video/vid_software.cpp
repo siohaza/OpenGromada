@@ -1,5 +1,8 @@
 #include "video/vid_software.h"
 
+#include <string>
+#include <cstdlib>
+
 #include "compress/qs1_coder.h"
 #include "game/game_descriptor.h"
 #include "game/gametime.h"
@@ -7,8 +10,6 @@
 #include "game/viewport_math.h"
 #include "gfx/asmdraw.h"
 #include "gfx/color.h"
-#include "gfx/gpu_backend.h"
-#include "gfx/gpu_texture.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
 #include "gfx/texture.h"
@@ -18,6 +19,7 @@
 #include "util/myerror.h"
 #include "util/packed.h"
 #include "util/resource.h"
+#include "util/stream.h"
 
 #include <bit>
 #include <cmath>
@@ -64,16 +66,18 @@ static int ScaledUIBoundary(int p_source, float p_scale)
 	return scaled >= 0.0 ? (int) std::floor(scaled + 0.5) : (int) std::ceil(scaled - 0.5);
 }
 
-static void DrawScaledUIPixel(const UI_SCALING::RASTER_TARGET32& p_target,
-							  unsigned short* p_zbuffer,
-							  int p_zpitch,
-							  int p_x,
-							  int p_y,
-							  int p_width,
-							  int p_height,
-							  unsigned int p_color,
-							  short p_z,
-							  SCALED_UI_PIXEL_MODE p_mode)
+static void DrawScaledUIPixel(
+	const UI_SCALING::RASTER_TARGET32& p_target,
+	unsigned short* p_zbuffer,
+	int p_zpitch,
+	int p_x,
+	int p_y,
+	int p_width,
+	int p_height,
+	unsigned int p_color,
+	short p_z,
+	SCALED_UI_PIXEL_MODE p_mode
+)
 {
 	UI_SCALING::RECT_I block;
 	if (!p_zbuffer || !UI_SCALING::PixelBlockBounds(p_target, p_x, p_y, p_width, p_height, &block)) {
@@ -105,31 +109,170 @@ static void DrawScaledUIPixel(const UI_SCALING::RASTER_TARGET32& p_target,
 	}
 }
 
-static int DrawScaledUIFrame(VID_SOFTWARE* p_vid,
-							 GRAPH_CORE* p_graph,
-							 unsigned char* p_rle,
-							 int p_rows,
-							 int p_x0,
-							 int p_yTop,
-							 int p_z,
-							 float p_scale,
-							 int p_horizontalGap,
-							 unsigned short p_flags,
-							 const int* p_palette)
+static void DrawScaledUIFrameLinear(
+	GRAPH_CORE* p_graph,
+	const UI_SCALING::RASTER_TARGET32& p_target,
+	unsigned short* p_zbuffer,
+	unsigned char* p_rle,
+	int p_rows,
+	int p_x0,
+	int p_yTop,
+	int p_z,
+	float p_scale,
+	bool p_alpha,
+	bool p_sloped,
+	bool p_directRgb16,
+	const int* p_palette,
+	int p_srcWidth
+)
+{
+	if (p_srcWidth <= 0 || p_rows <= 0 || p_scale <= 0.0f) {
+		return;
+	}
+	std::vector<unsigned int> source((size_t) p_srcWidth * p_rows, 0u);
+	unsigned char* rle = p_rle;
+	for (int row = 0; row < p_rows; ++row) {
+		int x = 0;
+		while (rle[0] || rle[1]) {
+			x += rle[0];
+			const int count = rle[1];
+			rle += 2;
+			for (int i = 0; i < count; ++i) {
+				const int sx = x + i;
+				if (sx >= 0 && sx < p_srcWidth) {
+					if (p_directRgb16) {
+						unsigned short value;
+						memcpy(&value, rle + 2 * i, sizeof(value));
+						source[(size_t) row * p_srcWidth + sx] = ExpandRGB16(value);
+					}
+					else {
+						source[(size_t) row * p_srcWidth + sx] = (unsigned int) p_palette[rle[i]];
+					}
+				}
+			}
+			rle += p_directRgb16 ? 2 * count : count;
+			x += count;
+		}
+		rle += 2;
+	}
+
+	const int left = p_x0 + ScaledUIBoundary(0, p_scale);
+	const int right = p_x0 + ScaledUIBoundary(p_srcWidth, p_scale);
+	const int top = p_yTop;
+	const int bottom = p_yTop + ScaledUIBoundary(p_rows, p_scale);
+	const int clipLeft = std::max(left, p_target.m_clip.m_left);
+	const int clipRight = std::min(right, p_target.m_clip.m_right);
+	const int clipTop = std::max(top, p_target.m_clip.m_top);
+	const int clipBottom = std::min(bottom, p_target.m_clip.m_bottom);
+	const bool horizontallyUnclipped = left >= (int) p_graph->m_viewXMin && right <= (int) p_graph->m_viewXMax;
+	const bool locoland = GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND;
+
+	const auto sample = [&](int p_x, int p_y) -> unsigned int {
+		if (p_x < 0)
+			p_x = 0;
+		if (p_y < 0)
+			p_y = 0;
+		if (p_x >= p_srcWidth)
+			p_x = p_srcWidth - 1;
+		if (p_y >= p_rows)
+			p_y = p_rows - 1;
+		return source[(size_t) p_y * p_srcWidth + p_x];
+	};
+
+	for (int dy = clipTop; dy < clipBottom; ++dy) {
+		const float v = ((float) (dy - p_yTop) + 0.5f) / p_scale - 0.5f;
+		int y0 = (int) std::floor(v);
+		float fy = v - (float) y0;
+		if (y0 < 0) {
+			y0 = 0;
+			fy = 0.0f;
+		}
+		if (y0 >= p_rows - 1) {
+			y0 = p_rows - 1;
+			fy = 0.0f;
+		}
+		const int y1 = std::min(y0 + 1, p_rows - 1);
+		const int pixelZ = p_sloped ? p_z + 8 * (p_rows - y0) : p_z;
+		for (int dx = clipLeft; dx < clipRight; ++dx) {
+			const float u = ((float) (dx - p_x0) + 0.5f) / p_scale - 0.5f;
+			int x0 = (int) std::floor(u);
+			float fx = u - (float) x0;
+			if (x0 < 0) {
+				x0 = 0;
+				fx = 0.0f;
+			}
+			if (x0 >= p_srcWidth - 1) {
+				x0 = p_srcWidth - 1;
+				fx = 0.0f;
+			}
+			const int x1 = std::min(x0 + 1, p_srcWidth - 1);
+			const unsigned int c00 = sample(x0, y0);
+			const unsigned int c10 = sample(x1, y0);
+			const unsigned int c01 = sample(x0, y1);
+			const unsigned int c11 = sample(x1, y1);
+			const float w00 = (1.0f - fx) * (1.0f - fy);
+			const float w10 = fx * (1.0f - fy);
+			const float w01 = (1.0f - fx) * fy;
+			const float w11 = fx * fy;
+			unsigned int out = 0;
+			float alphaSum = 0.0f;
+			float rgb[3] = {0.0f, 0.0f, 0.0f};
+			const unsigned int colors[4] = {c00, c10, c01, c11};
+			const float weights[4] = {w00, w10, w01, w11};
+			for (int k = 0; k < 4; ++k) {
+				const unsigned int c = colors[k];
+				const float a = (float) ((c >> 24) & 0xff) * (1.0f / 255.0f);
+				alphaSum += a * weights[k];
+				rgb[0] += (float) ((c >> 16) & 0xff) * a * weights[k];
+				rgb[1] += (float) ((c >> 8) & 0xff) * a * weights[k];
+				rgb[2] += (float) (c & 0xff) * a * weights[k];
+			}
+			if (alphaSum <= 0.001f) {
+				continue;
+			}
+			rgb[0] /= alphaSum;
+			rgb[1] /= alphaSum;
+			rgb[2] /= alphaSum;
+			const unsigned int a = (unsigned int) (alphaSum * 255.0f + 0.5f);
+			out = (a << 24) | ((unsigned int) std::min(255.0f, rgb[0] + 0.5f) << 16) |
+				  ((unsigned int) std::min(255.0f, rgb[1] + 0.5f) << 8) |
+				  (unsigned int) std::min(255.0f, rgb[2] + 0.5f);
+			const SCALED_UI_PIXEL_MODE mode =
+				(p_alpha || a < 250)
+					? SCALED_UI_ALPHA_UNSIGNED_GE
+					: (horizontallyUnclipped && !locoland ? SCALED_UI_OPAQUE_UNSIGNED_GE : SCALED_UI_OPAQUE_SIGNED_GT);
+			DrawScaledUIPixel(p_target, p_zbuffer, p_graph->m_zpitch, dx, dy, 1, 1, out, (short) pixelZ, mode);
+		}
+	}
+}
+
+static int DrawScaledUIFrame(
+	VID_SOFTWARE* p_vid,
+	GRAPH_CORE* p_graph,
+	unsigned char* p_rle,
+	int p_rows,
+	int p_x0,
+	int p_yTop,
+	int p_z,
+	float p_scale,
+	int p_horizontalGap,
+	unsigned short p_flags,
+	const int* p_palette
+)
 {
 	if (!p_graph->m_color || !p_graph->m_zbuffer || !p_palette || !(p_flags & 1)) {
 		return 0;
 	}
 
-	UI_SCALING::RECT_I clip = {(int) p_graph->m_viewXMin,
-							   (int) p_graph->m_viewYMin,
-							   (int) p_graph->m_viewXMax,
-							   (int) p_graph->m_viewYMax};
-	UI_SCALING::RASTER_TARGET32 target = UI_SCALING::MakeRasterTarget32((unsigned int*) p_graph->m_color,
-																		(int) p_graph->m_width,
-																		(int) p_graph->m_height,
-																		p_graph->m_pitch,
-																		clip);
+	UI_SCALING::RECT_I clip =
+		{(int) p_graph->m_viewXMin, (int) p_graph->m_viewYMin, (int) p_graph->m_viewXMax, (int) p_graph->m_viewYMax};
+	UI_SCALING::RASTER_TARGET32 target = UI_SCALING::MakeRasterTarget32(
+		(unsigned int*) p_graph->m_color,
+		(int) p_graph->m_width,
+		(int) p_graph->m_height,
+		p_graph->m_pitch,
+		clip
+	);
 	unsigned short* zbuffer = (unsigned short*) p_graph->m_zbuffer;
 
 	bool alpha = (p_flags & 2) && (p_flags & 8);
@@ -147,6 +290,25 @@ static int DrawScaledUIFrame(VID_SOFTWARE* p_vid,
 	}
 	bool sloped = !withDepthDelta && p_vid->m_unk0x24 > p_vid->m_footprintHeight;
 	const bool locoland = GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND;
+	if (p_scale < 0.999f && !withDepthDelta && p_horizontalGap == 0) {
+		DrawScaledUIFrameLinear(
+			p_graph,
+			target,
+			zbuffer,
+			p_rle,
+			p_rows,
+			p_x0,
+			p_yTop,
+			p_z,
+			p_scale,
+			alpha,
+			sloped,
+			directRgb16,
+			p_palette,
+			p_vid->m_unk0x2f6
+		);
+		return 0;
+	}
 	if (locoland && alpha) {
 		p_z = (unsigned short) p_z;
 	}
@@ -230,16 +392,18 @@ static int DrawScaledUIFrame(VID_SOFTWARE* p_vid,
 					int splitOffset = sourceX >= sourceSplit + sourceTileWidth ? p_horizontalGap : 0;
 					int pixelLeft = ScaledUIBoundary(sourceX, p_scale);
 					int pixelRight = ScaledUIBoundary(sourceX + 1, p_scale);
-					DrawScaledUIPixel(target,
-									  zbuffer,
-									  p_graph->m_zpitch,
-									  p_x0 + pixelLeft + splitOffset,
-									  rowTop,
-									  pixelRight - pixelLeft,
-									  rowHeight,
-									  color,
-									  pixelZ,
-									  mode);
+					DrawScaledUIPixel(
+						target,
+						zbuffer,
+						p_graph->m_zpitch,
+						p_x0 + pixelLeft + splitOffset,
+						rowTop,
+						pixelRight - pixelLeft,
+						rowHeight,
+						color,
+						pixelZ,
+						mode
+					);
 				}
 			}
 			x += count;
@@ -260,16 +424,18 @@ static int DrawScaledUIFrame(VID_SOFTWARE* p_vid,
 				if (blockWidth > tiledExtent - offset) {
 					blockWidth = tiledExtent - offset;
 				}
-				DrawScaledUIPixel(target,
-								  zbuffer,
-								  p_graph->m_zpitch,
-								  p_x0 + ScaledUIBoundary(sourceSplit, p_scale) + offset,
-								  rowTop,
-								  blockWidth,
-								  rowHeight,
-								  bridgeColor[bridgePixel],
-								  bridgeZ[bridgePixel],
-								  bridgeMode[bridgePixel]);
+				DrawScaledUIPixel(
+					target,
+					zbuffer,
+					p_graph->m_zpitch,
+					p_x0 + ScaledUIBoundary(sourceSplit, p_scale) + offset,
+					rowTop,
+					blockWidth,
+					rowHeight,
+					bridgeColor[bridgePixel],
+					bridgeZ[bridgePixel],
+					bridgeMode[bridgePixel]
+				);
 				offset += blockWidth;
 			}
 		}
@@ -318,12 +484,50 @@ VID_SOFTWARE::VID_SOFTWARE()
 	m_recolorBase = 0;
 }
 
+// FUNCTION: ALIEN 0x415280
+VID_SOFTWARE::VID_SOFTWARE(STREAM* p_stream) throw()
+{
+	struct DOT_COORD {
+		float x;
+		float y;
+		float z;
+	};
+
+	VID_SOFTWARE& o = *(VID_SOFTWARE*) p_stream;
+	m_recolorBase = 0;
+	m_weaponPtr = o.m_weaponPtr;
+	o.m_weaponPtr = this;
+	m_layer = o.m_layer;
+	m_pixelFlag16 = o.m_pixelFlag16;
+	m_defaultAniPeriod = o.m_defaultAniPeriod;
+	m_dotFrameCount = o.m_dotFrameCount;
+	m_unk0x2f6 = o.m_unk0x2f6;
+	m_messageLineHeight = o.m_messageLineHeight;
+	m_unk0x484 = o.m_unk0x484;
+	m_unk0x48c = o.m_unk0x48c;
+	m_unk0x488 = o.m_unk0x488;
+	m_unk0x468 = o.m_unk0x468;
+	if (m_unk0x468) {
+		m_unk0x46c = operator new(12 * m_unk0x468);
+		for (int i = 0; i < m_unk0x468; ++i) {
+			DOT_COORD& src = ((DOT_COORD*) o.m_unk0x46c)[i];
+			DOT_COORD& dst = ((DOT_COORD*) m_unk0x46c)[i];
+			dst = src;
+		}
+		if (o.m_unk0x470) {
+			m_unk0x470 = operator new(4 * m_dotFrameCount);
+			for (int j = 0; j < m_dotFrameCount; ++j) {
+				((int*) m_unk0x470)[j] = ((int*) o.m_unk0x470)[j];
+			}
+		}
+	}
+}
+
 // FUNCTION: ALIEN 0x415440
 VID_SOFTWARE::~VID_SOFTWARE()
 {
 	if (m_weaponPtr == this) {
 		if (m_unk0x48c) {
-			GPU_VID::Forget(m_unk0x48c, m_unk0x488);
 			operator delete(m_unk0x48c);
 		}
 		m_unk0x48c = 0;
@@ -499,37 +703,52 @@ void VID_SOFTWARE::Load(RESOURCE* p_res)
 	}
 
 	COLOR palette[256] = {};
-	if (m_pixelFlag16 & 8) {
-		if (!p_res->GoNext(0x204c4150 /* 'PAL ' */)) {
-			if (m_pixelFlag16 & 0x10) {
-				if (p_res->ReadWords(palette, 1024)) {
-					return;
-				}
-			}
-			else {
-				unsigned char rgb[768];
-				if (p_res->Read(rgb, 768)) {
-					return;
-				}
-				unsigned int* dst = (unsigned int*) palette;
-				unsigned char* src = rgb;
-				for (int c = 256; c; --c) {
-					*dst = COLOR(src[0], src[1], src[2]).m_value;
-					src += 3;
-					++dst;
-				}
-			}
-			for (int c = 0; c < 256; ++c) {
-				palette[c].m_value = COLOR(GAMMA(GAMMA::RAW_COPY, m_colorSub, m_colorAdd), palette[c]).m_value;
+	bool legacyData = false;
+	auto readPalette = [&]() -> bool {
+		if (m_pixelFlag16 & 0x10) {
+			if (p_res->ReadWords(palette, 1024)) {
+				return false;
 			}
 		}
 		else {
-			p_res->Fail("missing software palette");
-			return;
+			unsigned char rgb[768];
+			if (p_res->Read(rgb, 768)) {
+				return false;
+			}
+			unsigned int* dst = (unsigned int*) palette;
+			unsigned char* src = rgb;
+			for (int c = 256; c; --c) {
+				*dst = COLOR(src[0], src[1], src[2]).m_value;
+				src += 3;
+				++dst;
+			}
+		}
+		for (int c = 0; c < 256; ++c) {
+			palette[c].m_value = COLOR(GAMMA(GAMMA::RAW_COPY, m_colorSub, m_colorAdd), palette[c]).m_value;
+		}
+		return true;
+	};
+	if (m_pixelFlag16 & 8) {
+		// Pre-release builds put the palette at the start of DATA instead of
+		// a separate PAL chunk. Both layouts are used by Khon Hunter VIDs.
+		if (!p_res->GoNext(0x204c4150 /* 'PAL ' */)) {
+			if (!readPalette()) {
+				return;
+			}
+		}
+		else {
+			if (p_res->GoBegin(0x44414548 /* 'HEAD' */) || p_res->GoNext(0x41544144 /* 'DATA' */)) {
+				p_res->Fail("missing software palette");
+				return;
+			}
+			if (!readPalette()) {
+				return;
+			}
+			legacyData = true;
 		}
 	}
 
-	if (p_res->GoNext(0x41544144 /* 'DATA' */)) {
+	if (!legacyData && p_res->GoNext(0x41544144 /* 'DATA' */)) {
 		p_res->Fail("missing software frame data");
 		return;
 	}
@@ -552,10 +771,12 @@ void VID_SOFTWARE::Load(RESOURCE* p_res)
 	int* frames = (int*) operator new(4 * m_dotFrameCount);
 	m_unk0x484 = frames;
 	if (!frames) {
-		Error(2,
-			  // STRING: ALIEN 0x482bd8
-			  "cadrShift",
-			  m_dotFrameCount);
+		Error(
+			2,
+			// STRING: ALIEN 0x482bd8
+			"cadrShift",
+			m_dotFrameCount
+		);
 		return;
 	}
 
@@ -572,7 +793,8 @@ void VID_SOFTWARE::Load(RESOURCE* p_res)
 					(char*) m_unk0x48c + w,
 					(unsigned short) (((palette[c].m_value >> 3) & 0x1f) |
 									  (RGB16_rMask & (palette[c].m_value >> (16 - RGB16_rShift))) |
-									  (RGB16_gMask & (palette[c].m_value >> (8 - RGB16_gShift)))));
+									  (RGB16_gMask & (palette[c].m_value >> (8 - RGB16_gShift))))
+				);
 			}
 			w += 2;
 		}
@@ -612,10 +834,12 @@ void VID_SOFTWARE::Load(RESOURCE* p_res)
 			packedSize = 6;
 		}
 		if (packedSize != 2) {
-			if (!ValidateSoftwareFrame(static_cast<const unsigned char*>(m_unk0x48c) + offset,
-									   packedSize,
-									   m_pixelFlag16,
-									   m_unk0x2f6)) {
+			if (!ValidateSoftwareFrame(
+					static_cast<const unsigned char*>(m_unk0x48c) + offset,
+					packedSize,
+					m_pixelFlag16,
+					m_unk0x2f6
+				)) {
 				p_res->Fail("invalid software frame contour or scanline");
 				return;
 			}
@@ -655,7 +879,7 @@ void VID_SOFTWARE::Load(RESOURCE* p_res)
 			}
 			frames[frame] = frames[previous];
 		}
-		if (frame + 1 < m_dotFrameCount && p_res->GoNextSub(0x41544144 /* 'DATA' */)) {
+		if (!legacyData && frame + 1 < m_dotFrameCount && p_res->GoNextSub(0x41544144 /* 'DATA' */)) {
 			p_res->Fail("missing software frame record");
 			return;
 		}
@@ -901,16 +1125,17 @@ int VID_SOFTWARE::SetGamma(const GAMMA& p_gamma, unsigned int p_idx)
 				VID::MemoryInUse += 3 * palSize;
 				m_unk0x48c = operator new(m_unk0x488);
 				if (!m_unk0x48c) {
-					return Error(2,
-								 // STRING: ALIEN 0x482c10
-								 "SetGamma",
-								 m_unk0x488);
+					return Error(
+						2,
+						// STRING: ALIEN 0x482c10
+						"SetGamma",
+						m_unk0x488
+					);
 				}
 				memcpy((char*) m_unk0x48c + 4 * palSize, old + palSize, m_unk0x488 - 4 * palSize);
 				memcpy((char*) m_unk0x48c, (char*) m_unk0x48c + 4 * palSize, palSize);
 				memcpy((char*) m_unk0x48c + palSize, (char*) m_unk0x48c + 4 * palSize, palSize);
 				memcpy((char*) m_unk0x48c + 2 * palSize, (char*) m_unk0x48c, 2 * palSize);
-				GPU_VID::Forget(old, m_unk0x488 - 3 * palSize);
 				operator delete(old);
 				if (m_unk0x484) {
 					for (int i = 0; i < m_dotFrameCount; ++i) {
@@ -936,10 +1161,12 @@ int VID_SOFTWARE::SetGamma(const GAMMA& p_gamma, unsigned int p_idx)
 			}
 		}
 		else {
-			Error(4,
-				  // STRING: ALIEN 0x482bec
-				  "n_gamma in VID_SOFTWARE::SetGamma",
-				  p_idx);
+			Error(
+				4,
+				// STRING: ALIEN 0x482bec
+				"n_gamma in VID_SOFTWARE::SetGamma",
+				p_idx
+			);
 		}
 	}
 	return 0;
@@ -949,7 +1176,6 @@ int VID_SOFTWARE::SetGamma(const GAMMA& p_gamma, unsigned int p_idx)
 int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 {
 	const bool locoland = GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND;
-
 	if (locoland ? (m_flag & 0x400) : (m_unk0x47c & 0x40)) {
 		return 0;
 	}
@@ -959,7 +1185,7 @@ int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 
 	int width = m_unk0x2f6;
 	int height = m_messageLineHeight;
-	float uiScale = p_sprite->UIDrawScale();
+	const float uiScale = p_sprite->UIDrawScale();
 	int horizontalGap = p_sprite->UIHorizontalGap();
 	int naturalScaledWidth = ScaledUIBoundary(width, uiScale);
 	int scaledWidth = naturalScaledWidth + horizontalGap;
@@ -1005,16 +1231,14 @@ int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 	int zpitch = graph->m_zpitch;
 	char* surface;
 	char* zbase = (char*) graph->m_zbuffer;
-	if (!GPU_RENDER::Active()) {
-		LockDrawGraph(graph);
-	}
+	LockDrawGraph(graph);
 	pitch = graph->m_pitch;
 	surface = (char*) graph->m_color;
 
 	alignas(int) unsigned char paletteBuf[1024];
 	int* palette;
 	EX_SPRITE_DATA* exData = p_sprite->m_exData;
-	if (!exData || (!exData->m_unk0x24 && !exData->m_unk0x28)) {
+	if (p_sprite->DataArmy() < 4 && (!exData || (!exData->m_gamma.m_a && !exData->m_gamma.m_b))) {
 		int armyOffset = (m_fontFlag & 4) ? ((p_sprite->m_flag >> 11) & 3) * PaletteSize() : 0;
 		palette = (int*) ((char*) m_unk0x48c + armyOffset);
 	}
@@ -1027,19 +1251,17 @@ int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 		}
 		else {
 			GAMMA combined;
-			CombineDrawGamma(&combined,
-							 p_sprite->GetGamma(),
-							 ((GRAPH_CORE*) Graph)->m_gammaSet.m_b,
-							 ((GRAPH_CORE*) Graph)->m_gammaSet.m_a);
+			CombineDrawGamma(
+				&combined,
+				p_sprite->GetGamma(),
+				((GRAPH_CORE*) Graph)->m_gammaSet.m_b,
+				((GRAPH_CORE*) Graph)->m_gammaSet.m_a
+			);
 			SetGammaToPalette(paletteBuf, combined);
 		}
 	}
 
 	unsigned short flag2 = m_pixelFlag16;
-	if (GPU_RENDER::Active()) {
-		GPU_VID::DrawFrame(this, rle, nRows, x0, yTop, z, uiScale, horizontalGap, palette, false);
-		return 0;
-	}
 	if (p_sprite->m_uiScale && (uiScale != 1.0f || horizontalGap > 0)) {
 		return DrawScaledUIFrame(this, graph, rle, nRows, x0, yTop, z, uiScale, horizontalGap, flag2, palette);
 	}
@@ -1103,7 +1325,6 @@ int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 		return 0;
 	}
 	if ((flag2 & 8) && (flag2 & 4)) {
-
 		if (yTop < ViewYMin()) {
 			for (int skip = ViewYMin() - yTop; skip > 0; --skip) {
 				while (PackedRleRun(rle)) {

@@ -6,8 +6,6 @@
 #include "game/settings.h"
 #include "gfx/color.h"
 #include "gfx/gamma.h"
-#include "gfx/gpu_backend.h"
-#include "gfx/gpu_graph.h"
 #include "gfx/graph_core.h"
 #include "gfx/render_math.h"
 #include "gfx/texture.h"
@@ -20,6 +18,7 @@
 #include "util/string.h"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -154,11 +153,6 @@ inline static void LogViewPort(const char* p_format, float p_xMin, float p_yMin,
 	MYERROR::Log(::Error, p_format, p_xMin, p_yMin, p_xMax, p_yMax);
 }
 
-inline static STRING FormatPixelShader(const char* p_format, int p_version)
-{
-	return Printf(p_format, p_version);
-}
-
 // STUB: ALIEN 0x42f4b0
 int GRAPH::Init()
 {
@@ -166,7 +160,8 @@ int GRAPH::Init()
 	core->m_flags = (core->m_flags & 0xfffffdff) | ((Registry->GetInt(
 														 // STRING: ALIEN 0x483f10
 														 STRING("LowDetail"),
-														 0) &
+														 0
+													 ) &
 													 1)
 													<< 9);
 
@@ -202,7 +197,8 @@ int GRAPH::Init()
 		core->m_viewXMin,
 		core->m_viewYMin,
 		core->m_viewXMax,
-		core->m_viewYMax);
+		core->m_viewYMax
+	);
 
 	core->SetTextureStageState(D3DTSS_COLORARG1, D3DTA_TEXTURE);
 	core->SetTextureStageState(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
@@ -223,12 +219,14 @@ int GRAPH::Init()
 	core->m_texE0C = new TEXTURE(scratchWidth, scratchHeight, D3DFMT_P8, 0);
 	if (!core->m_texE0C->m_data) {
 		if (::Error) {
-			MYERROR::Error(::Error,
-						   "GRAPH",
-						   3,
-						   // STRING: ALIEN 0x483ebc
-						   "light buffer",
-						   0);
+			MYERROR::Error(
+				::Error,
+				"GRAPH",
+				3,
+				// STRING: ALIEN 0x483ebc
+				"light buffer",
+				0
+			);
 		}
 		return 1;
 	}
@@ -242,24 +240,28 @@ int GRAPH::Init()
 	core->m_texE10 = new TEXTURE(scratchWidth, scratchHeight, D3DFMT_R5G6B5, 0);
 	if (!core->m_texE10->m_data) {
 		if (::Error) {
-			MYERROR::Error(::Error,
-						   "GRAPH",
-						   3,
-						   // STRING: ALIEN 0x483eb0
-						   "hiBuffer",
-						   0);
+			MYERROR::Error(
+				::Error,
+				"GRAPH",
+				3,
+				// STRING: ALIEN 0x483eb0
+				"hiBuffer",
+				0
+			);
 		}
 		return 1;
 	}
 	core->m_texE14 = new TEXTURE(scratchWidth, scratchHeight, D3DFMT_A4R4G4B4, 0);
 	if (!core->m_texE14->m_data) {
 		if (::Error) {
-			MYERROR::Error(::Error,
-						   "GRAPH",
-						   3,
-						   // STRING: ALIEN 0x483ea4
-						   "alphaBuffer",
-						   0);
+			MYERROR::Error(
+				::Error,
+				"GRAPH",
+				3,
+				// STRING: ALIEN 0x483ea4
+				"alphaBuffer",
+				0
+			);
 		}
 		return 1;
 	}
@@ -271,7 +273,8 @@ int GRAPH::Init()
 		// STRING: ALIEN 0x483e9c
 		STRING("Courier"),
 		7,
-		8);
+		8
+	);
 
 	SetRampFormat(core->m_texE10->m_format == D3DFMT_R5G6B5);
 	unsigned short* entry = core->m_snowRamp;
@@ -303,15 +306,19 @@ int GRAPH::Init()
 			// STRING: ALIEN 0x483de8
 			"VSYNC ";
 	}
-	MYERROR::Log(::Error,
-				 // STRING: ALIEN 0x483dd0
-				 "caps=%s",
-				 (const char*) capsStr);
-	MYERROR::Log(::Error,
-				 // STRING: ALIEN 0x483dbc
-				 "Pitch=%i zPitch=%i",
-				 core->m_pitch * core->BytesPerPixel(),
-				 2 * core->m_zpitch);
+	MYERROR::Log(
+		::Error,
+		// STRING: ALIEN 0x483dd0
+		"caps=%s",
+		(const char*) capsStr
+	);
+	MYERROR::Log(
+		::Error,
+		// STRING: ALIEN 0x483dbc
+		"Pitch=%i zPitch=%i",
+		core->m_pitch * core->BytesPerPixel(),
+		2 * core->m_zpitch
+	);
 	core->ReloadPalettes();
 	return 0;
 }
@@ -363,8 +370,9 @@ void GRAPH::DrawLight(float p_x, float p_y, float p_z, int p_a, int p_b, unsigne
 	if (!(p_color & 0xffffff)) {
 		return;
 	}
-	int hw = (3 * ((int) lw / 2)) & ~3;
-	int hh = (3 * ((int) lh / 2)) & ~3;
+	constexpr int step = 4;
+	int hw = (3 * ((int) lw / 2)) & ~(step - 1);
+	int hh = (3 * ((int) lh / 2)) & ~(step - 1);
 	if (hw > 512) {
 		hw = 512;
 	}
@@ -401,81 +409,54 @@ void GRAPH::DrawLight(float p_x, float p_y, float p_z, int p_a, int p_b, unsigne
 	RECT srcRect;
 	srcRect.left = 0;
 	srcRect.top = 0;
-	srcRect.right = hw / 2;
-	srcRect.bottom = hh / 2;
+	srcRect.right = 2 * hw / step;
+	srcRect.bottom = 2 * hh / step;
 
 	TEXTURE* tex = core->m_lightBufferToggle ? core->m_texE10 : core->m_texE0C;
-	if (GPU_RENDER::Active()) {
-		GPU_GRAPH::LightMap(core, tex, p_x, p_y, hw, hh, zHeight, zCenter, falloffDiv);
+	int pitch = 0;
+	char* pix = (char*) tex->Lock(&pitch, &srcRect);
+	if (!pix) {
+		if (::Error) {
+			MYERROR::Error(
+				::Error,
+				// STRING: ALIEN 0x47f240
+				"GRAPH",
+				10,
+				"light buffer",
+				0
+			);
+		}
+		return;
 	}
-	else {
-		int pitch = 0;
-		char* pix = (char*) tex->Lock(&pitch, &srcRect);
-		if (!pix) {
-			if (::Error) {
-				MYERROR::Error(::Error,
-							   // STRING: ALIEN 0x47f240
-							   "GRAPH",
-							   10,
-							   "light buffer",
-							   0);
-			}
-			return;
-		}
-		// The light map is written a pixel at a time, so the pitch is carried in
-		// the map's own units.
-		if (tex->m_format != D3DFMT_P8) {
-			pitch /= 2;
-		}
+	// The light map is written a pixel at a time, so the pitch is carried in
+	// the map's own units.
+	if (tex->m_format != D3DFMT_P8) {
+		pitch /= 2;
+	}
 
-		for (int row = -hh; row < hh; row += 4) {
-			for (int col = -hw; col < hw; col += 4) {
-				int mapX = col + hw;
-				float sy = (float) row + p_y;
-				int za;
-				if (!DrawLightInViewPort(core, (float) col + p_x, sy)) {
-					za = 0x7fff;
-				}
-				else {
-					za = (((unsigned short*) core->m_zbuffer)[((int) p_y + row) * core->m_zpitch + col + (int) p_x] >>
-						  3) -
-						 128;
-				}
-				int zb;
-				if (!DrawLightInViewPort(core, (float) col + p_x + 3.0f, (float) row + p_y + 3.0f)) {
-					zb = 0x7fff;
-				}
-				else {
-					zb = (((unsigned short*)
-							   core->m_zbuffer)[((int) p_y + row + 3) * core->m_zpitch + col + (int) p_x + 3] >>
-						  3) -
-						 128;
-				}
-				if (zb < za) {
-					za = zb;
-				}
-				int intensity = 0;
-				if (za != 0x7fff) {
-					int d = row + za - zCenter;
-					int zDiff = za - zHeight;
-					d = 9 * d * d / 4;
-					d += zDiff * zDiff / 4;
-					d += col * col;
-					intensity = falloffDiv ? 256 - d / falloffDiv : 256 - d;
-					if (intensity < 0) {
-						intensity = 0;
-					}
-					else if (intensity > 255) {
-						intensity = 255;
-					}
-				}
-				int mapY = row + hh;
-				if (tex->m_format != D3DFMT_P8) {
-					((unsigned short*) pix)[pitch * (mapY / 4) + mapX / 4] = core->m_snowRamp[intensity];
-				}
-				else {
-					((unsigned char*) pix)[pitch * (mapY / 4) + mapX / 4] = (unsigned char) intensity;
-				}
+	const auto readDepth = [&](int dx, int dy) {
+		if (!DrawLightInViewPort(core, p_x + dx, p_y + dy))
+			return 0x7fff;
+		const auto* depth = static_cast<const unsigned short*>(core->m_zbuffer);
+		return (depth[(int(p_y) + dy) * core->m_zpitch + int(p_x) + dx] >> 3) - 128;
+	};
+	for (int row = -hh; row < hh; row += step) {
+		for (int col = -hw; col < hw; col += step) {
+			int intensity = 0;
+			const int edge = step - 1;
+			const int height = std::min(readDepth(col, row), readDepth(col + edge, row + edge));
+			if (height != 0x7fff) {
+				const int dy = row + height - zCenter;
+				const int dz = height - zHeight;
+				const int distance = 9 * dy * dy / 4 + dz * dz / 4 + col * col;
+				intensity = std::clamp(256 - distance / std::max(1, falloffDiv), 0, 255);
+			}
+			const int offset = pitch * ((row + hh) / step) + (col + hw) / step;
+			if (tex->m_format != D3DFMT_P8) {
+				reinterpret_cast<unsigned short*>(pix)[offset] = core->m_snowRamp[intensity];
+			}
+			else {
+				reinterpret_cast<unsigned char*>(pix)[offset] = static_cast<unsigned char>(intensity);
 			}
 		}
 	}
@@ -488,11 +469,13 @@ void GRAPH::DrawLight(float p_x, float p_y, float p_z, int p_a, int p_b, unsigne
 	GAMMA gamma(COLOR((int) p_color), COLOR((int) 0xff000000));
 	int lightSrc[4] = {srcRect.left, srcRect.top, srcRect.right, srcRect.bottom};
 
-	tex->Draw_z(z1,
-				GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND ? std::bit_cast<int>(z1) : 0,
-				dstRect,
-				lightSrc,
-				&gamma);
+	tex->Draw_z(
+		z1,
+		GameDesc->m_layerRules == GAME_LAYERS_LOCOLAND ? std::bit_cast<int>(z1) : 0,
+		dstRect,
+		lightSrc,
+		&gamma
+	);
 }
 
 static bool ReadGraphParameterBytes(STREAM* p_stream, unsigned char* p_bytes, int p_size)
@@ -531,6 +514,7 @@ unsigned char* GRAPH::OldLoadParameters(STREAM* p_stream)
 	GAMMA gamma(GAMMA::DECODE, GraphParameterWord(bytes + 4));
 	m_env = GraphParameterWord(bytes);
 	SetGamma(gamma);
+	m_mapBaseGamma = true;
 	return SetWind(force, bytes[8]);
 }
 
@@ -555,6 +539,7 @@ int GRAPH::LoadParameters(STREAM* p_stream)
 	GAMMA gamma(GAMMA::RAW_COPY, GraphParameterWord(bytes + 4), GraphParameterWord(bytes + 8));
 	m_env = GraphParameterWord(bytes);
 	SetGamma(gamma);
+	m_mapBaseGamma = true;
 	m_windDirection = (unsigned char) GraphParameterWord(bytes + 12);
 	m_windForce = force;
 	return 0;

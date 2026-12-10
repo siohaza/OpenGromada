@@ -7,7 +7,13 @@ function(ffmpeg_runtime_lines text result)
 endfunction()
 
 function(ffmpeg_runtime_require_families families binary)
-    set(expected avcodec avformat avutil swresample swscale)
+    set(expected
+        avcodec
+        avformat
+        avutil
+        swresample
+        swscale
+    )
     set(reached "${families}")
     list(REMOVE_DUPLICATES reached)
     list(SORT reached)
@@ -207,8 +213,11 @@ function(ffmpeg_runtime_macos executable package_dir library_dir arch)
     get_filename_component(executable_dir "${executable}" DIRECTORY)
     get_filename_component(contents "${executable_dir}" DIRECTORY)
     get_filename_component(app "${contents}" DIRECTORY)
-    if(NOT app MATCHES "\\.app$" OR NOT executable_dir STREQUAL "${app}/Contents/MacOS"
-       OR NOT library_dir STREQUAL "${app}/Contents/Frameworks")
+    if(
+        NOT app MATCHES "\\.app$"
+        OR NOT executable_dir STREQUAL "${app}/Contents/MacOS"
+        OR NOT library_dir STREQUAL "${app}/Contents/Frameworks"
+    )
         message(FATAL_ERROR "Expected executable in .app/Contents/MacOS and libraries in Contents/Frameworks")
     endif()
     file(GLOB_RECURSE candidates LIST_DIRECTORIES FALSE "${app}/*.dylib")
@@ -226,7 +235,10 @@ function(ffmpeg_runtime_macos executable package_dir library_dir arch)
     endforeach()
     foreach(binary IN LISTS binaries)
         ffmpeg_check_architecture("${binary}" macos "${arch}")
-        file(CHMOD "${binary}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+        file(
+            CHMOD "${binary}"
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+        )
         set(options "")
         get_filename_component(name "${binary}" NAME)
         get_filename_component(directory "${binary}" DIRECTORY)
@@ -285,11 +297,34 @@ function(ffmpeg_runtime_macos executable package_dir library_dir arch)
     endforeach()
     foreach(binary IN LISTS binaries)
         if(NOT binary STREQUAL main_binary)
-            ffmpeg_command(ignored codesign --force --sign - --timestamp=none "${binary}")
+            ffmpeg_command(
+                ignored
+                codesign
+                --force
+                --sign
+                -
+                --timestamp=none
+                "${binary}"
+            )
         endif()
     endforeach()
-    ffmpeg_command(ignored codesign --force --sign - --timestamp=none "${app}")
-    ffmpeg_command(ignored codesign --verify --deep --strict "${app}")
+    ffmpeg_command(
+        ignored
+        codesign
+        --force
+        --sign
+        -
+        --timestamp=none
+        "${app}"
+    )
+    ffmpeg_command(
+        ignored
+        codesign
+        --verify
+        --deep
+        --strict
+        "${app}"
+    )
 endfunction()
 
 function(ffmpeg_runtime_windows executable package_dir library_dir arch)
@@ -298,12 +333,71 @@ function(ffmpeg_runtime_windows executable package_dir library_dir arch)
         message(FATAL_ERROR "Windows release DLLs must be adjacent to OpenGromada.exe")
     endif()
     set(system_dlls
-        advapi32 avicap32 avifil32 bcrypt cabinet cfgmgr32 comctl32 comdlg32 crypt32
-        d3d11 d3d12 dbghelp dinput8 directmanipulation dnsapi dsound dwmapi dwrite dxgi dxva2
-        gdi32 hid imm32 iphlpapi kernel32 mf mfplat mfreadwrite mfuuid mpr msacm32 msvcrt
-        ncrypt netapi32 normaliz ntdll ole32 oleaut32 opengl32 powrprof propsys psapi
-        rpcrt4 secur32 setupapi shell32 shcore shlwapi strmiids synchronization user32
-        userenv usp10 ucrtbase uuid version vfw32 winhttp wininet winmm winspool wintrust ws2_32 wtsapi32)
+        advapi32
+        avicap32
+        avifil32
+        bcrypt
+        cabinet
+        cfgmgr32
+        comctl32
+        comdlg32
+        crypt32
+        d3d11
+        d3d12
+        dbghelp
+        dinput8
+        directmanipulation
+        dnsapi
+        dsound
+        dwmapi
+        dwrite
+        dxgi
+        dxva2
+        gdi32
+        hid
+        imm32
+        iphlpapi
+        kernel32
+        mf
+        mfplat
+        mfreadwrite
+        mfuuid
+        mpr
+        msacm32
+        msvcrt
+        ncrypt
+        netapi32
+        normaliz
+        ntdll
+        ole32
+        oleaut32
+        opengl32
+        powrprof
+        propsys
+        psapi
+        rpcrt4
+        secur32
+        setupapi
+        shell32
+        shcore
+        shlwapi
+        strmiids
+        synchronization
+        user32
+        userenv
+        usp10
+        ucrtbase
+        uuid
+        version
+        vfw32
+        winhttp
+        wininet
+        winmm
+        winspool
+        wintrust
+        ws2_32
+        wtsapi32
+    )
     file(GLOB entries LIST_DIRECTORIES FALSE "${library_dir}/*")
     set(candidates "")
     foreach(path IN LISTS entries)
@@ -350,7 +444,14 @@ function(ffmpeg_runtime_windows executable package_dir library_dir arch)
     endforeach()
 endfunction()
 
-function(ffmpeg_fixup_runtime executable package_dir library_dir platform arch)
+function(
+    ffmpeg_fixup_runtime
+    executable
+    package_dir
+    library_dir
+    platform
+    arch
+)
     foreach(path "${executable}" "${library_dir}")
         ffmpeg_inside("${path}" "${package_dir}" contained)
         if(NOT contained)
@@ -398,28 +499,23 @@ function(ffmpeg_probe_runtime executable platform arch result)
     if(NOT probe_dir)
         message(FATAL_ERROR "Cannot reserve a unique package probe directory")
     endif()
-    file(MAKE_DIRECTORY "${probe_dir}/empty-data")
+    file(MAKE_DIRECTORY "${probe_dir}")
     execute_process(
-        COMMAND "${CMAKE_COMMAND}" -E env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
-            "ALIEN_SHOOTER_PREF_PATH=${probe_dir}/prefs"
-            "${executable}" --probe-game=json "--data-dir=${probe_dir}/empty-data" "--pref-path=${probe_dir}/prefs"
-        WORKING_DIRECTORY "${probe_dir}" RESULT_VARIABLE status
-        OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 30)
+        COMMAND "${executable}" --check-movies
+        WORKING_DIRECTORY "${probe_dir}"
+        RESULT_VARIABLE status
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE errors
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        TIMEOUT 30
+    )
     file(REMOVE_RECURSE "${probe_dir}")
     if(EXISTS "${probe_dir}" OR IS_SYMLINK "${probe_dir}")
         message(FATAL_ERROR "Could not remove the isolated package probe directory: ${probe_dir}")
     endif()
-    if(NOT status STREQUAL "1")
-        message(FATAL_ERROR "Packaged probe must report missing data (exit 1), got ${status}:\n${output}${errors}")
+    if(NOT status STREQUAL "0" OR NOT output STREQUAL "Movie playback available")
+        message(FATAL_ERROR "Packaged --check-movies failed (exit ${status}):\n${output}\n${errors}")
     endif()
-    string(JSON type ERROR_VARIABLE json_error TYPE "${output}" moviePlaybackAvailable)
-    if(NOT json_error STREQUAL "NOTFOUND" OR NOT type STREQUAL "BOOLEAN")
-        message(FATAL_ERROR "Packaged probe did not emit boolean moviePlaybackAvailable JSON:\n${output}${errors}")
-    endif()
-    string(JSON available GET "${output}" moviePlaybackAvailable)
-    if(NOT available)
-        message(FATAL_ERROR "Packaged executable reports movie playback unavailable:\n${output}${errors}")
-    endif()
-    message(STATUS "Packaged production --probe-game=json: moviePlaybackAvailable=true (asset-free isolated probe)")
-    set("${result}" "passed: production --probe-game=json reports moviePlaybackAvailable=true" PARENT_SCOPE)
+    message(STATUS "Packaged --check-movies passed (asset-free isolated check)")
+    set("${result}" "passed: --check-movies reports movie playback available" PARENT_SCOPE)
 endfunction()

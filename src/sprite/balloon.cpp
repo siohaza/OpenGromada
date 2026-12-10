@@ -262,16 +262,17 @@ void BALLOON::CheckFlightProperties()
 		}
 		MoveToNearestBase();
 	}
-keepPad: {
-	SPRITE* goal = m_goal;
-	if (goal && goal->m_vid->m_linkVid == m_vid && !((m_flag ^ goal->m_flag) & 0x1800)) {
-		SPRITE* child = goal->m_child;
-		if (child && child->m_vid == m_goal->m_vid->m_linkVid) {
-			SetCommand(0, 0);
-			MoveToNearestBase();
+keepPad:
+	{
+		SPRITE* goal = m_goal;
+		if (goal && goal->m_vid->m_linkVid == m_vid && !((m_flag ^ goal->m_flag) & 0x1800)) {
+			SPRITE* child = goal->m_child;
+			if (child && child->m_vid == m_goal->m_vid->m_linkVid) {
+				SetCommand(0, 0);
+				MoveToNearestBase();
+			}
 		}
 	}
-}
 	if (m_landingState != 2 && (m_flag & 0x7c) == 4) {
 		if (IsBalloonMoveFinished()) {
 			SPRITE* goal = m_goal;

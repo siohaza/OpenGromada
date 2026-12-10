@@ -32,6 +32,7 @@ public:
 	double m_pos;
 	int m_loop;
 	int m_running;
+	void* m_mixTrack = nullptr;
 
 	int Play(int p_pan, int p_volume);
 	void Release();

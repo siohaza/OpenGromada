@@ -40,6 +40,8 @@ public:
 	virtual int SetGamma(const GAMMA& p_gamma, unsigned int p_idx); // vtable+0x1c
 	virtual int HaveShadow() { return 0; }                          // vtable+0x20
 	virtual void SetLayer();                                        // vtable+0x24
+	virtual bool HasGlyphWidths() const { return false; }
+	virtual int GlyphWidth(unsigned char) const { return 0; }
 
 	int m_idx;              // 0x04
 	char* m_name;           // 0x08
@@ -140,10 +142,10 @@ public:
 	int m_entitiesNumber[4]; // 0x3a8
 	int m_deaths[4];         // 0x3b8
 	int m_recolors[4];       // 0x3c8
-	int m_maxHp[4];          // 0x3d8
+	int m_maxHp[8];          // 0x3d8
 
 	GAMMA m_gamma[4];        // 0x3e8
-	int m_unk0x408[20];      // 0x408
+	int m_unk0x408[21];      // 0x408
 	unsigned int m_unk0x458; // 0x458
 	VID_EXDATA* m_exData;    // 0x45c
 	VID* m_weaponPtr;        // 0x460
@@ -169,6 +171,8 @@ public:
 	float m_randomZSpeed;
 	unsigned int m_ext1Property = 0;
 	unsigned int m_ext2Property = 0;
+
+	const GAMMA& ArmyGamma(unsigned int p_army) const { return m_gamma[p_army]; }
 
 	const char* GetFileName() const { return m_fname; }
 	void SetName(const char* p_name);

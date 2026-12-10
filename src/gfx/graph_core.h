@@ -72,11 +72,13 @@ struct RENDER_STATE {
 	RENDER_STATE();
 };
 
-inline unsigned int GraphBlendFactor(int p_factor,
-									 unsigned int p_src,
-									 unsigned int p_dst,
-									 unsigned int p_srcAlpha,
-									 unsigned int p_dstAlpha)
+inline unsigned int GraphBlendFactor(
+	int p_factor,
+	unsigned int p_src,
+	unsigned int p_dst,
+	unsigned int p_srcAlpha,
+	unsigned int p_dstAlpha
+)
 {
 	switch (p_factor) {
 	case D3DBLEND_ZERO:
@@ -146,6 +148,7 @@ public:
 	int m_effectDuration[16];
 	GAMMA m_gammaCur;
 	GAMMA m_gammaSet;
+	bool m_mapBaseGamma = false;
 	int m_env;
 	unsigned char m_windDirection;
 	float m_windForce;
@@ -162,7 +165,6 @@ public:
 	bool m_movieActive = false;
 
 	void* m_screen;
-	unsigned int m_gpuScreen = 0;
 
 	int m_debugFontHeight;
 

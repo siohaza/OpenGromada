@@ -22,6 +22,8 @@ public:
 		m_b = p_other.m_b;
 		m_c = p_other.m_c;
 	}
+	ACT& operator=(const ACT&) = default;
+
 	int operator==(const ACT& p_other) const
 	{
 		return m_cmd == p_other.m_cmd && m_a == p_other.m_a && m_b == p_other.m_b && m_c == p_other.m_c;
@@ -87,6 +89,8 @@ public:
 		return -1;
 	}
 };
+
+inline constexpr int STOP_ACTION_STACK = 73;
 
 // SYNTHETIC: ALIEN 0x446b70
 // LIST_ACT::`scalar deleting destructor'

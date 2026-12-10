@@ -20,11 +20,7 @@
 // STUB: ALIEN 0x40ded0
 int MAP::SaveMap(STRING p_name)
 {
-
-
-	int version = GameDesc->m_nativeMapVersion;
-
-
+	const int version = GameDesc->m_nativeMapVersion;
 
 	Platform_StagedSave staged;
 	RESOURCE out;
@@ -41,23 +37,9 @@ int MAP::SaveMap(STRING p_name)
 		);
 		return 1;
 	}
-	int needData = 0;
-	for (; needData < m_noVid; ++needData) {
-		if (m_vids[needData] && (m_vids[needData]->m_pixelFlag16 & 0x200)) {
-			break;
-		}
-	}
-	if (needData < m_noVid) {
+	{
 		RESOURCE src;
-		if (!src.OpenForRead(m_mapName, 0x2050414d)) {
-			if (out.Append(&src, 0x50414557 /* 'WEAP' */) ||
-				out.Append(&src, 0x204a424f /* 'OBJ ' */)) {
-				out.Fail("cannot preserve embedded MAP resources");
-				return 1;
-			}
-			src.Close();
-		}
-		else {
+		if (src.OpenForRead(m_mapName, 0x2050414d)) {
 			MYERROR::Window(
 				::Error,
 				// STRING: ALIEN 0x482860
@@ -67,6 +49,12 @@ int MAP::SaveMap(STRING p_name)
 			out.Fail("cannot open source for embedded MAP resources");
 			return 1;
 		}
+		if (out.Append(&src, 0x50414557) || out.Append(&src, 0x204a424f)) {
+			src.Close();
+			out.Fail("cannot preserve embedded MAP resources");
+			return 1;
+		}
+		src.Close();
 	}
 	out.PreAppend(0x48505247 /* 'GRPH' */, 0);
 	Graph->SaveParameters(&out);
@@ -141,7 +129,7 @@ int MAP::SaveMap(STRING p_name)
 			int mark = ftell(out.m_file);
 			out.PreAppend(0x44525053 /* 'SPRD' */, 0);
 			m_saveSpriteIds.Write(&out, buffer);
-			buffer->Action(80, (decomp_intptr) &out, 0, 0);
+			buffer->Action(80, (decomp_intptr) &out, version, 0);
 			if (ftell(out.m_file) > mark + 5) {
 				out.PostAppend();
 			}

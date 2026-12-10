@@ -14,9 +14,29 @@
 #include "video/vid_software.h"
 #include "video/vid_software16.h"
 
+#include <SDL3/SDL.h>
+#include <iterator>
 #include <stdio.h>
+#include <cstdio>
+#include <cstring>
 #include <stdlib.h>
 #include <string.h>
+#include <memory>
+#include <vector>
+#include <numeric>
+#include <string_view>
+
+static void FinishPNGParameters(VID& p_vid)
+{
+	if (p_vid.m_sprClass == 19) {
+		p_vid.m_noDir = 256;
+	}
+	else if (std::accumulate(std::begin(p_vid.m_noAnimCadr), std::end(p_vid.m_noAnimCadr), 0) == 0) {
+		p_vid.m_noAnimCadr[0] = 1;
+		p_vid.m_aniDirCadrs[0] = 1;
+	}
+	p_vid.m_unk0x390 = 128 / p_vid.m_noDir;
+}
 
 // STUB: ALIEN 0x411b50
 VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
@@ -36,13 +56,12 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 
 	STRING fname;
 
-
-
 	const bool mapObjTail = GameDesc->m_mapObjTrailingBytes && p_res->m_containerType == 0x2050414d;
 	if (!p_res->ReadString(fname) || (!mapObjTail && !p_res->RequireEnd())) {
 		return 0;
 	}
 	fname = fname.ToLower();
+	const bool isPNG = std::string_view(fname.m_str).ends_with(".png");
 
 	p_res->m_state = 2;
 	fseek(p_res->m_file, paramsPos, SEEK_SET);
@@ -54,6 +73,9 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 		}
 		VID* other = m_vids[i];
 		if (strcmp(other->m_fname, fname.m_str)) {
+			continue;
+		}
+		if (isPNG && (scratch.m_sprClass == 19) != (other->m_sprClass == 19)) {
 			continue;
 		}
 		if (scratch.m_sprClass == 8) {
@@ -79,40 +101,45 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 		break;
 	}
 	if (i < m_noVid) {
+		if (!p_res->Good()) {
+			vid->ScalarDeletingDestructor(1);
+			return nullptr;
+		}
+		if (isPNG)
+			FinishPNGParameters(*vid);
 		vid->SetLayer();
 		return vid;
 	}
 
-	int isFont = strstr(
-					 fname.m_str,
-					 // STRING: ALIEN 0x482a68
-					 ".fon"
-				 ) ||
-				 strstr(
-					 fname.m_str,
-					 // STRING: ALIEN 0x482a60
-					 ".ttf"
-				 );
-	int isPicture = strstr(
-						fname,
-						// STRING: ALIEN 0x47f738
-						".tga"
-					) ||
-					strstr(
-						fname,
-						// STRING: ALIEN 0x482a58
-						".bmp"
-					) ||
-					strstr(
-						fname,
-						// STRING: ALIEN 0x482a50
-						".flc"
-					);
+	const bool isFont = strstr(
+							fname.m_str,
+							// STRING: ALIEN 0x482a68
+							".fon"
+						) ||
+						strstr(
+							fname.m_str,
+							// STRING: ALIEN 0x482a60
+							".ttf"
+						);
+	int isPicture = strstr(fname, ".tga") || strstr(fname, ".TGA") || strstr(fname, ".bmp") || strstr(fname, ".BMP") ||
+					strstr(fname, ".jpg") || strstr(fname, ".JPG") || strstr(fname, ".jpeg") ||
+					strstr(fname, ".JPEG") || strstr(fname, ".flc") || strstr(fname, ".FLC");
 	int removeTemp = 0;
 
 	RESOURCE vidFile;
-	if (isFont) {
+	if (isPNG) {
+		auto png = std::make_unique<VID_HARDWARE>();
+		const int frameCount = (int) scratch.m_noDir *
+							   std::accumulate(std::begin(scratch.m_noAnimCadr), std::end(scratch.m_noAnimCadr), 0);
+		if (!png->LoadPNG(fname.m_str, frameCount, scratch.m_sprClass == 19)) {
+			MYERROR::Log(::Error, "LOAD: PNG '%s': %s", fname.m_str, SDL_GetError());
+			return nullptr;
+		}
+		vid = png.release();
+	}
+	else if (isFont) {
 		vid = new VID_FONT;
+		vid->m_dotFrameCount = 256;
 	}
 	else {
 		if (isPicture) {
@@ -125,7 +152,8 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 					fname.m_str
 				);
 			}
-			else {
+			{
+
 				STRING temp;
 				FTempFile(
 					&temp.m_str,
@@ -140,56 +168,53 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 			}
 			delete converter;
 		}
-		{
-			STRING dir;
-			STRING resName(p_res->m_name);
-			_strlwr(resName.m_str);
-			if (strstr(
-					resName,
-					// STRING: ALIEN 0x482a20
-					".map"
-				) &&
-				strstr(
-					resName,
-					// STRING: ALIEN 0x482a1c
-					":\\"
-				)) {
-				STRING sub;
-				fname.BeforeLast((char**) &sub, "\\");
-				_strlwr(sub.m_str);
-				STRING tmp;
-				resName.BeforeLast((char**) &tmp, "\\");
-				resName = tmp;
-				resName.BeforeLast((char**) &dir, sub);
-				resName = dir;
-			}
-			else {
-				resName = empty_str;
-			}
-			STRING path = resName + fname;
-			if (vidFile.OpenForRead(path, 0x20444956 /* 'VID ' */)) {
-				MYERROR::Log(::Error, "LOAD::Can't open file %s", fname.m_str);
-				// Remove the converted temporary before the early return.
-				if (removeTemp) {
-					Platform_Remove(fname.m_str);
-				}
-				return vid;
-			}
-			if (vidFile.GoBegin(0x44414548 /* 'HEAD' */)) {
-				MYERROR::Log(
-					::Error,
-					// STRING: ALIEN 0x4829f4
-					"!!!ERROR!!!VID '%s': Load() not HEAD ",
-					fname.m_str
-				);
-				return 0;
-			}
-			if (vidFile.Remaining() < 10 || vidFile.ReadWords(&scratch.m_pixelFlag16, 2, 2)) {
-				vidFile.Fail("truncated legacy VID HEAD");
-				return 0;
-			}
+		STRING dir;
+		STRING resName(p_res->m_name);
+		_strlwr(resName.m_str);
+		if (strstr(
+				resName,
+				// STRING: ALIEN 0x482a20
+				".map"
+			) &&
+			strstr(
+				resName,
+				// STRING: ALIEN 0x482a1c
+				":\\"
+			)) {
+			STRING sub;
+			fname.BeforeLast((char**) &sub, "\\");
+			_strlwr(sub.m_str);
+			STRING tmp;
+			resName.BeforeLast((char**) &tmp, "\\");
+			resName = tmp;
+			resName.BeforeLast((char**) &dir, sub);
+			resName = dir;
 		}
-
+		else {
+			resName = empty_str;
+		}
+		STRING path = resName + fname;
+		if (vidFile.OpenForRead(path, 0x20444956 /* 'VID ' */)) {
+			MYERROR::Log(::Error, "LOAD::Can't open file %s", fname.m_str);
+			// Remove the converted temporary before the early return.
+			if (removeTemp) {
+				Platform_Remove(fname.m_str);
+			}
+			return vid;
+		}
+		if (vidFile.GoBegin(0x44414548 /* 'HEAD' */)) {
+			MYERROR::Log(
+				::Error,
+				// STRING: ALIEN 0x4829f4
+				"!!!ERROR!!!VID '%s': Load() not HEAD ",
+				fname.m_str
+			);
+			return 0;
+		}
+		if (vidFile.Remaining() < 10 || vidFile.ReadWords(&scratch.m_pixelFlag16, 2, 2)) {
+			vidFile.Fail("truncated legacy VID HEAD");
+			return 0;
+		}
 
 		if (scratch.m_pixelFlag16 & 0x1000) {
 			if (GameDesc->m_objSchema == GAME_OBJ_ZS1) {
@@ -221,7 +246,7 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 			}
 			return 0;
 		}
-		else if (((GRAPH_CORE*) Graph)->m_flags & 2) {
+		else if ((scratch.m_pixelFlag16 & 8) && (((GRAPH_CORE*) Graph)->m_flags & 2)) {
 			vid = new VID_SOFTWARE;
 		}
 		else {
@@ -233,7 +258,7 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 	vid->m_idx = p_idx;
 	vid->SetName(name.m_str);
 	vid->SetFileName(fname.m_str);
-	if (!isFont) {
+	if (!isFont && !isPNG) {
 		vidFile.ReadWords(&vid->m_defaultAniPeriod, 2, 2);
 		vidFile.ReadWords(&vid->m_dotFrameCount, 2, 2);
 		vidFile.ReadWords(&vid->m_unk0x2f6, 2, 2);
@@ -243,6 +268,11 @@ VID* MAP::CreateVid(RESOURCE* p_res, int p_idx)
 	if (!p_res->Good()) {
 		vid->ScalarDeletingDestructor(1);
 		return 0;
+	}
+	if (isPNG) {
+		FinishPNGParameters(*vid);
+		vid->SetLayer();
+		return vid;
 	}
 	vid->Load(&vidFile);
 	if (!isFont && !vidFile.Good()) {

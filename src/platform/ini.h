@@ -8,7 +8,6 @@ class INI_FILE {
 public:
 	bool Load(const char* p_path);
 
-
 	bool Save(const char* p_atomicRelativeName = nullptr);
 	void MergeMissing(const INI_FILE& p_source);
 

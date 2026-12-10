@@ -18,7 +18,6 @@ public:
 	virtual ~PLAYER();                                    // vtable+0x00
 	virtual void DeletePointerToSprite(SPRITE* p_sprite); // vtable+0x04
 	virtual int Save(STREAM* p_stream) const;             // vtable+0x08
-	virtual void Load(STREAM* p_stream);                  // vtable+0x0c
 	virtual void Release();                               // vtable+0x10
 	virtual void SetFlagman(SPRITE* p_sprite);            // vtable+0x14
 

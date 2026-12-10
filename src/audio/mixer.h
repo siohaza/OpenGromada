@@ -24,13 +24,22 @@ public:
 	int m_refs;
 };
 
+struct MIX_Mixer;
+struct SOUND_SAMPLE;
+
+MIX_Mixer* MixerMixer();
 int Mixer_Open();
 void Mixer_Close();
 
 void Mixer_Pause();
 void Mixer_Resume();
 
-void Mixer_Pump(SFXBUFFER* p_channels, int p_noChannels, MUSIC* p_music);
+void Mixer_Pump(SFXBUFFER* p_channels, int p_noChannels, MUSIC* p_music, SFXBUFFER& p_speech);
+
+void* MixerPlaySample(SOUND_SAMPLE* p_sample, int p_pan, int p_volume, int p_loop);
+void MixerStopSample(void* p_track);
+void MixerUpdateSample(void* p_track, int p_pan, int p_volume);
+int MixerSamplePlaying(void* p_track);
 
 float Mixer_Gain(int p_centibels);
 

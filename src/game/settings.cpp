@@ -37,6 +37,7 @@ struct COMMAND_LINE_SETTINGS {
 COMMAND_LINE_SETTINGS g_commandLine;
 SETTINGS_RENDERER g_renderer = SETTINGS_RENDERER_AUTO;
 const char* g_gpuDriver;
+int g_testFrames;
 
 const char* OptionValue(const char* p_arg, const char* p_name, int* p_index, int p_argc, char** p_argv)
 {
@@ -171,35 +172,32 @@ void Settings_ParseCommandLine(int p_argc, char** p_argv, STRING* p_gameArgument
 				g_commandLine.m_mask |= OVERRIDE_UI_SCALE;
 			}
 		}
-		else if ((value = OptionValue(arg, "--data-path", &i, p_argc, p_argv)) ||
-				 (value = OptionValue(arg, "--data-dir", &i, p_argc, p_argv))) {
+		else if (
+			(value = OptionValue(arg, "--data-path", &i, p_argc, p_argv)) ||
+			(value = OptionValue(arg, "--data-dir", &i, p_argc, p_argv))
+		) {
 			SDL_setenv_unsafe("ALIEN_SHOOTER_DATA_PATH", value, 1);
 		}
 		else if ((value = OptionValue(arg, "--pref-path", &i, p_argc, p_argv))) {
 			SDL_setenv_unsafe("ALIEN_SHOOTER_PREF_PATH", value, 1);
 		}
-		else if ((value = OptionValue(arg, "--game", &i, p_argc, p_argv)) ||
-				 (value = OptionValue(arg, "--profile", &i, p_argc, p_argv))) {
+		else if (
+			(value = OptionValue(arg, "--game", &i, p_argc, p_argv)) ||
+			(value = OptionValue(arg, "--profile", &i, p_argc, p_argv))
+		) {
 			if (!Game_SetCliOverride(value)) {
-				fprintf(stderr,
-						"Unknown --game value '%s'. Valid games: as1, zs1, theseus, crazy-lunch, last-hope, "
-						"chacks-temple, locoland.\n",
-						value);
+				fprintf(stderr, "Unknown --game value '%s'. Valid games: %s.\n", value, Game_Choices().c_str());
 				exit(1);
 			}
-		}
-		else if ((value = OptionValue(arg, "--probe-game", &i, p_argc, p_argv))) {
-			if (strcmp(value, "json")) {
-				fprintf(stderr, "--probe-game accepts only 'json'.\n");
-				exit(1);
-			}
-			Game_SetProbeJson(true);
 		}
 		else if ((value = OptionValue(arg, "--config", &i, p_argc, p_argv))) {
 			Game_SetConfigOverride(value);
 		}
 		else if ((value = OptionValue(arg, "--script", &i, p_argc, p_argv))) {
 			SetGameArgument(p_gameArgument, value);
+		}
+		else if ((value = OptionValue(arg, "--frames", &i, p_argc, p_argv))) {
+			g_testFrames = PositiveInt(value);
 		}
 		else if (!strcmp(arg, "--fullscreen")) {
 			g_commandLine.m_fullscreen = 1;
@@ -229,10 +227,11 @@ void Settings_ParseCommandLine(int p_argc, char** p_argv, STRING* p_gameArgument
 			g_commandLine.m_mask |= OVERRIDE_RED_BLOOD;
 		}
 		else if (!strncmp(arg, "--", 2)) {
-			fprintf(stderr,
-					"Unknown or incomplete option '%s'. Use --data-dir, --game, --config or --script for startup "
-					"options.\n",
-					arg);
+			fprintf(
+				stderr,
+				"Unknown or incomplete option '%s'. Use --data-dir, --game, --config or --script for startup " "options.\n",
+				arg
+			);
 			exit(1);
 		}
 		else {
@@ -269,6 +268,11 @@ const char* Settings_RendererName()
 const char* Settings_GPUDriver()
 {
 	return g_gpuDriver;
+}
+
+int Settings_TestFrames()
+{
+	return g_testFrames;
 }
 
 bool Settings_ForceRedBlood()
@@ -334,6 +338,32 @@ bool Settings_MigrateLegacyDisplayForDesktop(SETTINGS* p_settings, int p_desktop
 	if (migrateNative) {
 		p_settings->m_nativeResolution = 1;
 	}
+	if (GameDesc && (GameDesc->m_id == GAME_GROMADA || GameDesc->m_id == GAME_LOCOLAND)) {
+		const bool explicitDisplay = (g_commandLine.m_mask & (OVERRIDE_WIDTH | OVERRIDE_HEIGHT |
+															  OVERRIDE_DESKTOP_RESOLUTION | OVERRIDE_FULLSCREEN)) != 0;
+		if (!explicitDisplay &&
+			(p_settings->m_desktopResolution != 0 || oldVersion < SETTINGS_DISPLAY_POLICY_VERSION)) {
+			int width = 1280;
+			int height = 720;
+			if (width > p_desktopWidth || height > p_desktopHeight) {
+				width = p_desktopWidth;
+				height = width * 9 / 16;
+				if (height > p_desktopHeight) {
+					height = p_desktopHeight;
+					width = height * 16 / 9;
+				}
+				if (width < 640) {
+					width = 640;
+					height = 480;
+				}
+			}
+			p_settings->m_screenX = width;
+			p_settings->m_screenY = height;
+			p_settings->m_fullscreen = 0;
+			p_settings->m_desktopResolution = 0;
+			p_settings->m_nativeResolution = 0;
+		}
+	}
 	p_settings->m_displayPolicyVersion = SETTINGS_DISPLAY_POLICY_VERSION;
 	return migrateResolution || migrateRenderWidth || migrateFullscreen || migrateNative;
 }
@@ -388,6 +418,11 @@ void Settings_ApplyCommandLine(SETTINGS* p_settings)
 		if (!(g_commandLine.m_mask & OVERRIDE_NATIVE)) {
 			p_settings->m_nativeResolution = 0;
 		}
+	}
+	if (GameDesc && GameDesc->m_id == GAME_GROMADA &&
+		!(g_commandLine.m_mask & (OVERRIDE_RENDER_WIDTH | OVERRIDE_NATIVE)) && p_settings->m_renderWidth == 0 &&
+		!p_settings->m_nativeResolution) {
+		p_settings->m_renderWidth = 1280;
 	}
 	if (g_commandLine.m_mask & OVERRIDE_NATIVE) {
 		p_settings->m_nativeResolution = g_commandLine.m_native;

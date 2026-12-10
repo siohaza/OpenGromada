@@ -10,6 +10,7 @@
 #define VK_RETURN 0x0d
 #define VK_SHIFT 0x10
 #define VK_CONTROL 0x11
+#define VK_PAUSE 0x13
 #define VK_ESCAPE 0x1b
 #define VK_PRIOR 0x21
 #define VK_NEXT 0x22

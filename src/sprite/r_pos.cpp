@@ -180,12 +180,11 @@ R_DOT* R_POS::GetLinkedDot()
 // FUNCTION: ALIEN 0x43d890
 int R_POS::Write(STREAM* p_stream) const
 {
-	if (!m_dot || m_dot->m_noLinks < 1 || m_dot->m_noLinks > 6 || m_link < 0 ||
-		m_link >= m_dot->m_noLinks || !m_dot->m_links[m_link].m_dot) {
+	if (!m_dot || m_dot->m_noLinks < 1 || m_dot->m_noLinks > 6 || m_link < 0 || m_link >= m_dot->m_noLinks ||
+		!m_dot->m_links[m_link].m_dot) {
 		return RailRecordError(p_stream, "cannot save an unresolved railway position");
 	}
 	const R_DOT* next = m_dot->m_links[m_link].m_dot;
-
 
 	const int fields[8] = {m_dot->m_x, m_dot->m_y, m_dot->m_z, next->m_x, next->m_y, next->m_z, 0, m_pos};
 	unsigned char bytes[16];
@@ -212,7 +211,6 @@ int R_POS::Read(STREAM* p_stream)
 		const uint32_t value = uint32_t(bytes[2 * i]) | (uint32_t(bytes[2 * i + 1]) << 8);
 		fields[i] = value >= 0x8000 ? int(value) - 0x10000 : int(value);
 	}
-
 
 	R_DOT* dot = RailMap.GetDot(fields[0], fields[1], fields[2]);
 	R_DOT* next = RailMap.GetDot(fields[3], fields[4], fields[5]);

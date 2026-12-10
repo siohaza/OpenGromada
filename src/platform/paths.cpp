@@ -52,9 +52,6 @@ const std::string* MatchInDirectory(const std::string& p_dir, const std::string&
 	if (cached == g_dirCache.end()) {
 		std::map<std::string, std::string> entries;
 
-
-
-
 		SDL_EnumerateDirectory(p_dir.empty() ? "." : p_dir.c_str(), CacheDirectoryEntry, &entries);
 		cached = g_dirCache.emplace(p_dir, std::move(entries)).first;
 	}

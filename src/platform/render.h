@@ -5,14 +5,16 @@ struct SDL_Window;
 struct SDL_Renderer;
 union SDL_Event;
 
-int Platform_RenderOpen(const char* p_title,
-						int p_outputWidth,
-						int p_outputHeight,
-						int p_frameWidth,
-						int p_frameHeight,
-						int p_fullscreen,
-						int p_fitAutomaticWindow = 0,
-						unsigned int p_display = 0);
+int Platform_RenderOpen(
+	const char* p_title,
+	int p_outputWidth,
+	int p_outputHeight,
+	int p_frameWidth,
+	int p_frameHeight,
+	int p_fullscreen,
+	int p_fitAutomaticWindow = 0,
+	unsigned int p_display = 0
+);
 
 void Platform_RenderClose();
 

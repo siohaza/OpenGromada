@@ -9,6 +9,8 @@ AlwaysBreakTemplateDeclarations: Yes
 BinPackArguments: false
 BinPackParameters: false
 BracedInitializerIndentWidth: 4
+BreakAdjacentStringLiterals: false
+BreakStringLiterals: false
 BraceWrapping:
   AfterClass: false
   AfterControlStatement: Never
@@ -17,21 +19,15 @@ BraceWrapping:
 ConstructorInitializerIndentWidth: 4
 ContinuationIndentWidth: 4
 EmptyLineBeforeAccessModifier: Always
-IncludeBlocks: Regroup
+FixNamespaceComments: false
 IndentAccessModifiers: false
 IndentWidth: 4
-InsertBraces: true
 InsertNewlineAtEOF: true
 PointerAlignment: Left
-QualifierAlignment: Custom
-QualifierOrder:
-  - inline
-  - static
-  - friend
-  - const
-  - volatile
-  - type
-RemoveSemicolon: true
+ReflowComments: Never
+SkipMacroDefinitionBody: true
+SortIncludes: Never
+SortUsingDeclarations: Never
 SpaceAfterCStyleCast: true
 TabWidth: 4
 UseTab: ForContinuationAndIndentation

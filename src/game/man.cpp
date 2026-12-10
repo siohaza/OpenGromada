@@ -3,7 +3,6 @@
 #include "game/game_descriptor.h"
 #include "game/gametime.h"
 #include "game/map.h"
-#include "gfx/gpu_backend.h"
 #include "gfx/graph.h"
 #include "sprite/ex_sprite_data.h"
 #include "video/vid.h"
@@ -113,9 +112,7 @@ decomp_intptr MAN::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, de
 		float sy = fy - Map->m_shiftY;
 		float gz;
 		if (sx >= Graph->m_viewXMin && sx < Graph->m_viewXMax && sy >= Graph->m_viewYMin && sy < Graph->m_viewYMax) {
-			const unsigned short depth =
-				GPU_RENDER::Active() ? GPU_RENDER::ReadDepth((int) sx, (int) sy)
-									 : *((unsigned short*) Graph->m_zbuffer + (int) sy * Graph->m_zpitch + (int) sx);
+			const unsigned short depth = *((unsigned short*) Graph->m_zbuffer + (int) sy * Graph->m_zpitch + (int) sx);
 			gz = (float) (depth >> 3) - 128.0f;
 			if (gz > m_z + 70.0f) {
 				gz = m_z + 50.0f;
@@ -196,14 +193,14 @@ decomp_intptr MAN::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, de
 			if (m_invulnerable) {
 				return 0;
 			}
-			if (m_vid->m_idx != 350 && !(Game_IsZS1() && m_vid->m_idx == 1987)) {
+			if (m_vid->m_idx != 350 && m_vid->m_idx != GameDesc->m_secondaryArmorExemptVid) {
 				for (SPRITE* p = m_child; p; p = p->m_child) {
 					int idx = p->m_vid->m_idx;
 					if (idx == 203 || idx == 181) {
 						return 0;
 					}
 				}
-				if (Game_IsZS1()) {
+				if (GameDesc->m_wearableArmor) {
 					for (SPRITE* c = m_child; c; c = c->m_child) {
 						int idx = c->m_vid->m_idx;
 						if (idx < 200 || idx > 202) {
@@ -237,13 +234,15 @@ decomp_intptr MAN::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, de
 			}
 			if (dmg >= m_unk0x54 && Action(0x38, 230, 0, 0)) {
 				Action(0x37, 230, 0, 0);
-				ChangeHp(m_vid->m_maxHp[(m_flag >> 11) & 3]);
-				Map->CreateSprite(Map->Vid(181),
-								  (float) GetX(),
-								  (float) GetY(),
-								  (float) (GetZ() + 22.0f),
-								  ANGLE(0),
-								  this);
+				ChangeHp(MaxHp());
+				Map->CreateSprite(
+					Map->Vid(181),
+					(float) GetX(),
+					(float) GetY(),
+					(float) (GetZ() + 22.0f),
+					ANGLE(0),
+					this
+				);
 				break;
 			}
 		}
@@ -277,28 +276,34 @@ decomp_intptr MAN::Action(int p_action, decomp_intptr p_a, decomp_intptr p_b, de
 			}
 		}
 		if (m_exData && HaveItemFromEnd(m_exData, 204)) {
-			Child()->AddLink(Map->CreateSprite(Map->Vid(200),
-											   (float) GetX(),
-											   armorY,
-											   (float) (GetZ() + GetVid()->m_unk0x54),
-											   Direction(),
-											   0));
+			Child()->AddLink(Map->CreateSprite(
+				Map->Vid(200),
+				(float) GetX(),
+				armorY,
+				(float) (GetZ() + GetVid()->m_unk0x54),
+				Direction(),
+				0
+			));
 		}
 		else if (m_exData && HaveItemFromEnd(m_exData, 205)) {
-			Child()->AddLink(Map->CreateSprite(Map->Vid(201),
-											   (float) GetX(),
-											   armorY,
-											   (float) (GetZ() + GetVid()->m_unk0x54),
-											   Direction(),
-											   0));
+			Child()->AddLink(Map->CreateSprite(
+				Map->Vid(201),
+				(float) GetX(),
+				armorY,
+				(float) (GetZ() + GetVid()->m_unk0x54),
+				Direction(),
+				0
+			));
 		}
 		else if (m_exData && HaveItemFromEnd(m_exData, 206)) {
-			Child()->AddLink(Map->CreateSprite(Map->Vid(202),
-											   (float) GetX(),
-											   armorY,
-											   (float) (GetZ() + GetVid()->m_unk0x54),
-											   Direction(),
-											   0));
+			Child()->AddLink(Map->CreateSprite(
+				Map->Vid(202),
+				(float) GetX(),
+				armorY,
+				(float) (GetZ() + GetVid()->m_unk0x54),
+				Direction(),
+				0
+			));
 		}
 		VID* v = m_vid;
 		UNIT::Action(0x5d, m_ammo[v->m_unk0x5c->m_idx - 10] - UNIT::Action(0x5c, 0, 0, 0), 0, 0);

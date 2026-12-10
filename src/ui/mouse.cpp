@@ -134,6 +134,9 @@ void* MOUSE::ScalarDeletingDestructor(unsigned int p_flags)
 // FUNCTION: ALIEN 0x446d60
 MOUSE::~MOUSE()
 {
+	if (m_vid == EmptyVid) {
+		m_noRef = 0;
+	}
 	MYERROR::Log(
 		::Error,
 		// STRING: ALIEN 0x4847c0

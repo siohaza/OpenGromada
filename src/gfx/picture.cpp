@@ -1,8 +1,7 @@
 #include "gfx/picture.h"
 
-#include "gfx/picture_bmp.h"
 #include "gfx/picture_flic.h"
-#include "gfx/picture_tga.h"
+#include "gfx/picture_sdl.h"
 #include "gfx/picture_z.h"
 #include "util/myerror.h"
 
@@ -40,13 +39,10 @@ int PICTURE::Load(const char** p_name)
 	if (m_impl) {
 		m_impl->ScalarDeletingDestructor(1);
 	}
-	if (strstr(*p_name, ".tga") || strstr(
-									   *p_name,
-									   // STRING: ALIEN 0x483960
-									   ".TGA"
-								   )) {
+	if (strstr(*p_name, ".tga") || strstr(*p_name, ".TGA") || strstr(*p_name, ".bmp") || strstr(*p_name, ".BMP") ||
+		strstr(*p_name, ".jpg") || strstr(*p_name, ".JPG") || strstr(*p_name, ".jpeg") || strstr(*p_name, ".JPEG")) {
 		m_format = 1;
-		m_impl = new PICTURE_TGA;
+		m_impl = new PICTURE_SDL;
 	}
 	else if (
 		strstr(
@@ -72,16 +68,6 @@ int PICTURE::Load(const char** p_name)
 	) {
 		m_format = 3;
 		m_impl = new PICTURE_FLIC;
-	}
-	else if (
-		strstr(*p_name, ".bmp") || strstr(
-									   *p_name,
-									   // STRING: ALIEN 0x483948
-									   ".BMP"
-								   )
-	) {
-		m_format = 2;
-		m_impl = new PICTURE_BMP;
 	}
 	else {
 		if (strcmp(*p_name, empty_str)) {

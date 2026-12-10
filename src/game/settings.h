@@ -43,6 +43,7 @@ enum SETTINGS_RENDERER {
 SETTINGS_RENDERER Settings_Renderer();
 const char* Settings_RendererName();
 const char* Settings_GPUDriver();
+int Settings_TestFrames();
 
 // Parses port options and preserves the legacy cfg/script argument.
 void Settings_ParseCommandLine(int p_argc, char** p_argv, STRING* p_gameArgument);

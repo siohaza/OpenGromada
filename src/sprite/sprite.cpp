@@ -6,28 +6,413 @@
 #include "game/game_descriptor.h"
 #include "game/gametime.h"
 #include "game/map.h"
+#include "game/region.h"
 #include "game/viewport_math.h"
 #include "gfx/gamma.h"
 #include "gfx/graph.h"
 #include "gfx/graph_core.h"
 #include "sprite/ex_sprite_data.h"
+#include "sprite/sprite_state.h"
 #include "util/game_random.h"
 #include "util/myerror.h"
 #include "util/polar.h"
+#include "util/sprite_ids.h"
 #include "util/string.h"
 #include "video/vid.h"
 #include "video/vid_exdata.h"
 #include "world/hash_map.h"
 
+#include <bit>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <vector>
 
-inline void GammaAssign(GAMMA* p_dst, const GAMMA& p_src)
+// FUNCTION: ALIEN 0x43a840
+ANGLE SPRITE::Direction()
 {
-	p_dst->m_a = p_src.m_a;
-	p_dst->m_b = p_src.m_b;
+	return ANGLE(m_dir);
+}
+
+// FUNCTION: ALIEN 0x43f200
+SPRITE::SPRITE(VID* p_vid, float p_x, float p_y, float p_z, ANGLE p_dir, SPRITE* p_parent)
+{
+	m_uiScale = p_parent ? (p_parent->m_uiScale & 0xff) : 0;
+	m_invulnerable = 0;
+	m_flag = 0;
+	if (p_vid->m_flag & 0x100) {
+		p_x = (float) (8 - GameRand() % 17) + p_x;
+		p_y = (float) (8 - GameRand() % 17) + p_y;
+	}
+	m_vid = p_vid;
+	m_x = p_x;
+	m_y = p_y;
+	if (p_vid->m_flag & 0x200) {
+		float ground = Map->GetGroundZ_vid(p_vid, p_x, p_y);
+		m_z = ground;
+		if (p_parent) {
+			m_z += p_z - p_parent->Z();
+		}
+	}
+	else {
+		m_z = p_z;
+	}
+
+	int army;
+	if (p_parent) {
+		army = p_parent->m_originalArmy;
+	}
+	else if (m_vid->m_weapon || !m_vid->m_linkVid) {
+		army = m_vid->m_exData->m_army;
+	}
+	else {
+		army = m_vid->m_linkVid->m_exData->m_army;
+	}
+	m_originalArmy = army;
+	m_flag = (m_flag & 0xffffe7ff) | ((army & 3) << 11);
+
+	int phase;
+	if (m_vid->m_flag & 0x1000000) {
+		phase = 0;
+	}
+	else {
+		phase = m_vid->m_defaultAniPeriod;
+		phase = GameRand() % (phase + 1);
+	}
+	m_tactTime = CurrentTime - phase;
+	m_createTime = CurrentTime;
+	m_noRef = 0;
+	m_parent = 0;
+	m_child = 0;
+	m_goal = 0;
+	army = (m_flag >> 11) & 3;
+	int hidden = (m_vid->m_flag & 0x20000) != 0 && ((m_flag >> 11) & 3) != (int) Map->m_curArmy;
+	m_flag = (m_flag & 0xfffe1800) | ((hidden & 1) << 16);
+	AngleAssign((ANGLE*) &m_dir, ANGLE(0));
+	m_unk0x50 = 0;
+	m_unk0x54 = MaxHp();
+	m_speed = 0.0f;
+	m_unk0x24 = 0.0f;
+	m_unk0x04 = 0;
+	m_exData = m_vid->m_unk0x478 ? new EX_SPRITE_DATA(this) : 0;
+
+	VID* vid = m_vid;
+	if (m_vid->m_noAnimCadr[0] || m_vid->m_noAnimCadr[2] || !m_vid->m_noAnimCadr[15]) {
+		if (!m_vid->m_noAnimCadr[14] || (Map->m_flag & 0x20)) {
+			m_ani = 0;
+		}
+		else {
+			m_ani = 14;
+		}
+	}
+	else {
+		m_ani = 15;
+	}
+	m_begCadr = m_vid->m_aniBegCadr[m_ani];
+	m_noCadr = m_begCadr;
+	m_endCadr = m_vid->m_aniDirCadrs[m_ani] - 1;
+	ChangeDirection(p_dir);
+	if (m_ani == 0) {
+		int frames = m_endCadr - m_begCadr;
+		if (frames > 0 && !(m_vid->m_flag & 0x1000000)) {
+			m_noCadr += GameRand() % (frames + 1);
+		}
+	}
+	if (m_vid != EmptyVid) {
+		++m_noRef;
+		if (m_vid != EmptyVid) {
+			Insert();
+		}
+	}
+	CreateLink();
+	// LoadVid draws its progress sprite before MAP has built the spatial hash.
+	// The retail x86 call happened to be harmless for that non-spatial VID, but
+	// invoking a member through a null Hash pointer is undefined in C++.
+	if (Hash) {
+		Hash->Insert(this);
+	}
+	army = (m_flag >> 11) & 3;
+	vid = m_vid;
+	vid->m_unk0x458 = RealCurrentTime;
+	++vid->m_entitiesNumber[army];
+	if (m_ani != 14 && !(Map->m_flag & 0x20)) {
+		CreateChildAndPlaySFX(14);
+	}
+	if (m_vid->m_nLinkDots) {
+		m_vid->SetGridZ(this);
+	}
+}
+
+// FUNCTION: ALIEN 0x43f500
+void* SPRITE::ScalarDeletingDestructor(unsigned int p_flags)
+{
+	SPRITE* result = this;
+	this->~SPRITE();
+	if (p_flags & 1) {
+		operator delete(result);
+	}
+	return result;
+}
+
+// FUNCTION: ALIEN 0x43f520
+SPRITE::~SPRITE()
+{
+	m_destroying = true;
+	int fn = m_vid->m_unk0x408[17];
+	if (fn >= 0 && !(GameDesc->m_suppressDestroyScriptsOnCleanup && ENGINE::globaldeleting)) {
+		Map->ScriptRun(fn, this, 0, 0);
+	}
+	if (m_vid->m_nLinkDots) {
+		m_vid->ResetGridZ(this);
+	}
+	if (m_vid == EmptyVid && m_noRef) {
+		MYERROR::Error(
+			::Error,
+			"SPRITE %i",
+			4,
+			// STRING: ALIEN 0x4843bc
+			"noRef for SPRITE with EmptyVid",
+			m_noRef,
+			m_vid ? m_vid->m_idx : -1
+		);
+	}
+	if (m_noRef > 1) {
+		if (Hash) {
+			Hash->Delete(this);
+		}
+		if (m_noRef > 1) {
+			Map->DeletePointerToSprite(this);
+		}
+	}
+	unsigned int army = (m_flag >> 11) & 3;
+	if (m_vid->m_entitiesNumber[army]) {
+		--m_vid->m_entitiesNumber[army];
+	}
+	SetGoal(0);
+	m_unk0x6c = 0;
+	while (m_child) {
+		m_child->ScalarDeletingDestructor(1);
+	}
+	if (m_parent) {
+		m_parent->m_child = 0;
+	}
+	if (m_vid != EmptyVid) {
+		Remove();
+		--m_noRef;
+	}
+	if (m_noRef) {
+		MYERROR::Error(
+			::Error,
+			"SPRITE %i",
+			10,
+			// STRING: ALIEN 0x484394
+			"Reference count non zero after delete",
+			m_noRef,
+			m_vid ? m_vid->m_idx : -1
+		);
+	}
+	if (m_exData) {
+		delete m_exData;
+	}
+}
+
+// FUNCTION: ALIEN 0x43f720
+void SPRITE::DeletePointerToSprite(SPRITE* p_sprite)
+{
+	if (!p_sprite) {
+		return;
+	}
+	if (m_child) {
+		m_child->DeletePointerToSprite(p_sprite);
+	}
+	if (m_goal == p_sprite) {
+		if (m_ani == 8) {
+			SetCommand(4, p_sprite->m_x, p_sprite->m_y, p_sprite->m_z);
+		}
+		else {
+			SetCommand(0, 0);
+		}
+	}
+	for (int i = 0; i < m_actions.m_n; ++i) {
+		ACT& act = m_actions.m_data[i];
+		if ((SPRITE*) act.m_a == p_sprite && SpriteActionHasTarget(act.m_cmd)) {
+			act.m_cmd = 255;
+			act.m_a = 0;
+		}
+	}
+}
+
+// STUB: ALIEN 0x444dd0
+void SPRITE::CreateChild()
+{
+	VID* childVid = (VID*) m_vid->m_aniChildVid[m_ani];
+	int count = m_vid->m_aniFireCount[m_ani];
+	count = abs(count);
+	int barrel = 0;
+	if (!childVid) {
+		return;
+	}
+	if (childVid->m_prop) {
+		return;
+	}
+	ANGLE dir = (childVid->m_flag & 0x2000000) ? ANGLE(0) : m_vid->SteppedDirection(ANGLE(m_dir));
+	if (count == 2 && (m_vid->m_exData->m_unk0x04 & 0x10)) {
+		if (m_flag & 0x2000) {
+			barrel = 1;
+			m_flag &= ~0x200;
+		}
+		else {
+			count = 1;
+		}
+		m_flag = (m_flag & ~0x2000u) | (~m_flag & 0x2000u);
+	}
+	for (; barrel < count; ++barrel) {
+		float ox;
+		float oy;
+
+		float bx;
+		float by;
+		if (m_vid->m_unk0x20c[m_ani] < 0) {
+			if (m_vid->m_sprClass == 23 // B_REGION
+				&& m_vid->m_unk0x140[m_ani] == 0.0f && m_vid->m_unk0x184[m_ani] == 0.0f) {
+				REGION* region = (REGION*) this;
+				bx = 0.0f;
+				by = 0.0f;
+				if (region->m_flag & 8) {
+					float mapW = (float) Map->m_w;
+					float selfX = m_x;
+					ox = (float) GameRand() * mapW * 3.0518509e-5f - selfX;
+					float mapH = (float) Map->m_h;
+					float selfY = m_y;
+					float selfZ = m_z;
+					oy = (float) GameRand() * mapH * 3.0518509e-5f - selfY + selfZ;
+				}
+				else {
+					float randW = region->m_w;
+					float randomOffset = (float) GameRand() * randW * 3.0518509e-5f;
+					ox = region->m_w * 0.5f - randomOffset;
+					float randH = region->m_h;
+					randomOffset = (float) GameRand() * randH * 3.0518509e-5f;
+					oy = region->m_h * 0.5f - randomOffset + m_z;
+				}
+			}
+			else {
+				float jx = m_vid->m_unk0x140[m_ani] + m_vid->m_unk0x140[m_ani];
+				float randomOffset = (float) GameRand() * jx * 3.0518509e-5f;
+				jx = m_vid->m_unk0x140[m_ani] - randomOffset;
+				float jy = m_vid->m_unk0x184[m_ani] + m_vid->m_unk0x184[m_ani];
+				randomOffset = (float) GameRand() * jy * 3.0518509e-5f;
+				jy = m_vid->m_unk0x184[m_ani] - randomOffset;
+				bx = -(ANGLE::CosTable[dir.m_dir] * jx);
+				by = -(ANGLE::SinTable2[dir.m_dir] * jx);
+				ox = ANGLE::SinTable[dir.m_dir] * jy + bx;
+				oy = by - ANGLE::CosTable2[dir.m_dir] * jy;
+			}
+		}
+		else {
+			if (barrel == 1) {
+				bx = -(ANGLE::CosTable[dir.m_dir] * m_vid->m_unk0x140[m_ani]);
+				by = -(ANGLE::SinTable2[dir.m_dir] * m_vid->m_unk0x140[m_ani]);
+				ox = ANGLE::SinTable[dir.m_dir] * m_vid->m_unk0x184[m_ani] + bx;
+				oy = by - ANGLE::CosTable2[dir.m_dir] * m_vid->m_unk0x184[m_ani];
+			}
+			else if (barrel == 2) {
+				by = 0.0f;
+				ox = ANGLE::SinTable[dir.m_dir] * m_vid->m_unk0x184[m_ani];
+				bx = 0.0f;
+				oy = ANGLE::CosTable2[dir.m_dir] * m_vid->m_unk0x184[m_ani];
+			}
+			else {
+				bx = ANGLE::CosTable[dir.m_dir] * m_vid->m_unk0x140[m_ani];
+				by = ANGLE::SinTable2[dir.m_dir] * m_vid->m_unk0x140[m_ani];
+				ox = ANGLE::SinTable[dir.m_dir] * m_vid->m_unk0x184[m_ani] + bx;
+				oy = by - ANGLE::CosTable2[dir.m_dir] * m_vid->m_unk0x184[m_ani];
+			}
+		}
+		if (HasMenuScriptLayout()) {
+			const float scale = UIDrawScale();
+			if (scale != 1.0f) {
+				ox *= scale;
+				oy = scale * (oy - m_vid->m_unk0x1c8[m_ani]) + m_vid->m_unk0x1c8[m_ani];
+			}
+		}
+		if (childVid->m_sprClass == 2 && Hash->CanPlace(childVid, ox + m_x, oy + m_y, m_vid->m_unk0x1c8[m_ani] + m_z)) {
+			continue;
+		}
+		if (m_ani == 8 && !m_goal) {
+			continue;
+		}
+		SPRITE* child = Map->CreateSprite(
+			childVid,
+			ox + m_x,
+			oy + m_y,
+			m_vid->m_unk0x1c8[m_ani] + m_z,
+			(childVid->m_flag & 1) ? ANGLE(GameRand() % 256) : ANGLE(m_dir),
+			this
+		);
+		if (child && m_goal && m_ani == 8) {
+			VID_EXDATA* vex = m_vid->m_exData;
+			if ((vex->m_unk0x04 & 0x20) && m_goal->m_vid != EmptyVid) {
+				child->Attack(m_goal);
+				child->StartMove();
+			}
+			else {
+				float radius = vex->m_unk0x1c;
+				float tx = 0.0f;
+				float ty = 0.0f;
+				for (int t = 0; t < 5; ++t) {
+					float randomOffset = (float) GameRand() * radius * 0.000061037019f;
+					tx = radius + m_goal->m_x + bx - randomOffset;
+					randomOffset = (float) GameRand() * radius * 0.000061037019f;
+					ty = radius + m_goal->m_y + by - randomOffset;
+					if (Map->GetGroundZ_ff(tx, ty) < m_goal->m_z) {
+						if (Map->GetGroundZ_ff((m_goal->X() + tx) * 0.5f, (m_goal->Y() + ty) * 0.5f) < m_goal->m_z) {
+							break;
+						}
+					}
+				}
+				float goalZ = m_goal->m_z;
+				SPRITE* marker = new SPRITE(EmptyVid, tx, ty, goalZ, ANGLE(0), 0);
+				child->Attack(marker);
+				child->StartMove();
+			}
+		}
+	}
+	if (m_ani == 8 && !(m_flag & 0x2000)) {
+		int cmd = m_flag & 0x7c;
+		if (cmd == 16 || cmd == 20) {
+			if ((!(m_vid->m_flag & 0x10) && !(childVid->m_flag & 0x80)) || m_noCadr == m_endCadr) {
+
+				if (m_goal && m_parent && m_parent->m_goal == m_goal) {
+					int pcmd = m_parent->m_flag & 0x7c;
+					if (pcmd == 16 || pcmd == 20) {
+						m_parent->SetCommand(0, 0);
+					}
+					if (m_parent->m_vid->m_sprClass == 21 && (m_parent->m_flag & 0x7c) == 0x74) {
+
+						((ENGINE*) m_parent)->SetCommandToTrain(30, 0, 0, 0);
+					}
+				}
+				SetCommand(0, 0);
+			}
+		}
+	}
+}
+
+// FUNCTION: ALIEN 0x44bd10
+int SPRITE::Release()
+{
+	int refs = m_noRef - 1;
+	m_noRef = refs;
+	if (refs <= 0) {
+		if (refs < 0) {
+			MYERROR::Error(::Error, "SPRITE %i", 4, "noRef at Release", refs, m_vid ? m_vid->m_idx : -1);
+			return 0;
+		}
+		ScalarDeletingDestructor(1);
+		return 0;
+	}
+	return refs;
 }
 
 // FUNCTION: ALIEN 0x410d40
@@ -175,15 +560,16 @@ unsigned int SPRITE::Write(STREAM* p_stream)
 // FUNCTION: ALIEN 0x442ad0
 void SPRITE::ChangeArmy(int p_army)
 {
+	const int oldMax = MaxHp();
+	m_originalArmy = p_army;
 	unsigned int oldFlag = m_flag;
 	int oldArmy = (oldFlag >> 11) & 3;
 	m_flag = (oldFlag & ~0x1800) | ((p_army & 3) << 11);
 	if (m_child) {
-		m_child->ChangeArmy((m_flag >> 11) & 3);
+		m_child->ChangeArmy(p_army);
 	}
-	int newMax = m_vid->m_maxHp[(m_flag >> 11) & 3];
-	int oldMax = m_vid->m_maxHp[oldArmy & 3];
-	if (newMax != oldMax) {
+	int newMax = MaxHp();
+	if (newMax != oldMax && oldMax > 0) {
 		ChangeHp(m_unk0x54 * 256 / oldMax * newMax / 256);
 	}
 	if (m_vid->m_flag & 0x20000) {
@@ -268,7 +654,8 @@ void SPRITE::SetGamma(const GAMMA& p_gamma)
 	if (!m_exData) {
 		m_exData = new EX_SPRITE_DATA(this);
 	}
-	GammaAssign((GAMMA*) &m_exData->m_unk0x24, p_gamma);
+	m_exData->m_gamma.m_a = p_gamma.m_a;
+	m_exData->m_gamma.m_b = p_gamma.m_b;
 }
 
 static __forceinline int InterpolateGammaCurve(const int* p_values, float p_phase)
@@ -284,27 +671,17 @@ static __forceinline int InterpolateGammaCurve(const int* p_values, float p_phas
 	return result;
 }
 
+unsigned int SPRITE::DataArmy() const
+{
+	return (m_flag >> 11) & 3;
+}
+
 // FUNCTION: ALIEN 0x4430b0
 GAMMA SPRITE::GetGamma()
 {
 	EX_SPRITE_DATA* ex = m_exData;
-	GAMMA* selected;
-	int overrideA;
-	if (!ex) {
-		goto default_gamma;
-	}
-	overrideA = ((GAMMA*) &ex->m_unk0x24)->m_a;
-	selected = (GAMMA*) &ex->m_unk0x24;
-	if (overrideA || selected->m_b) {
-		goto gamma_selected;
-	}
-default_gamma:
-	selected = &m_vid->m_gamma[(m_flag >> 11) & 3];
-gamma_selected:
-
-	GAMMA base;
-	base.m_a = selected->m_a;
-	base.m_b = selected->m_b;
+	const GAMMA& selected = ex && (ex->m_gamma.m_a || ex->m_gamma.m_b) ? ex->m_gamma : m_vid->ArmyGamma(DataArmy());
+	GAMMA base(GAMMA::RAW_COPY, selected);
 	if (m_vid->m_unk0x47c & 1) {
 		VID_EXDATA* curves = m_vid->m_exData;
 		int blue = InterpolateGammaCurve(curves->m_unk0xa4, ex->m_unk0x1c);
@@ -341,7 +718,7 @@ gamma_selected:
 
 inline static int SpriteMaxHp(const SPRITE* p_sprite)
 {
-	return p_sprite->m_vid->m_maxHp[(p_sprite->m_flag >> 11) & 3];
+	return p_sprite->MaxHp();
 }
 
 // FUNCTION: ALIEN 0x444360
@@ -629,25 +1006,30 @@ void SPRITE::SetMenuScriptLayout(int p_scale)
 		return;
 	}
 
-
-
 	if (!HasMenuScriptLayout() && m_child) {
 		GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
 		const float scale = graph ? p_scale * graph->m_uiPresentationScale : (float) p_scale;
 		if (scale != 1.0f) {
-			struct POSITION { SPRITE* sprite; float x, y, z; };
+			struct POSITION {
+				SPRITE* sprite;
+				float x, y, z;
+			};
 			std::vector<POSITION> children;
 			for (SPRITE* child = m_child; child; child = child->m_child) {
-				if (child->HasMenuScriptLayout()) continue;
+				if (child->HasMenuScriptLayout())
+					continue;
 				const float dz = child->m_z - m_z;
-				children.push_back({child, m_x + scale * (child->m_x - m_x),
-					m_y + scale * (child->m_y - m_y - dz) + dz, child->m_z});
+				children.push_back(
+					{child, m_x + scale * (child->m_x - m_x), m_y + scale * (child->m_y - m_y - dz) + dz, child->m_z}
+				);
 			}
-			for (const auto& child : children) child.sprite->ChangeCoor(child.x, child.y, child.z);
+			for (const auto& child : children)
+				child.sprite->ChangeCoor(child.x, child.y, child.z);
 		}
 	}
 	SetUIScriptLayout(p_scale, UI_SCALING::ANCHOR_CENTER, UI_SCALING::ANCHOR_CENTER);
-	for (SPRITE* sprite = this; sprite; sprite = sprite->m_child) sprite->m_uiScale |= 0x80;
+	for (SPRITE* sprite = this; sprite; sprite = sprite->m_child)
+		sprite->m_uiScale |= 0x80;
 }
 
 void SPRITE::SetUIHorizontalGap(int p_width)
@@ -677,8 +1059,8 @@ float SPRITE::ScriptX() const
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
 	float screenX = m_x - Map->m_shiftX;
 	if (HasMenuScriptLayout() && GameDesc->m_menuScriptWidth > 0) {
-		return UI_SCALING::UntransformCanvasAxis(screenX, graph->m_width,
-			GameDesc->m_menuScriptWidth, UIDrawScale()) + Map->m_shiftX;
+		return UI_SCALING::UntransformCanvasAxis(screenX, graph->m_width, GameDesc->m_menuScriptWidth, UIDrawScale()) +
+			   Map->m_shiftX;
 	}
 	return UI_SCALING::UntransformScriptAxis(screenX, graph->m_width, UIDrawScale(), UIAnchorX()) + Map->m_shiftX;
 }
@@ -691,8 +1073,13 @@ float SPRITE::ScriptY() const
 	GRAPH_CORE* graph = (GRAPH_CORE*) Graph;
 	float projectedY = m_y - m_z - Map->m_shiftY;
 	if (HasMenuScriptLayout() && GameDesc->m_menuScriptHeight > 0) {
-		return UI_SCALING::UntransformCanvasAxis(projectedY, graph->m_height,
-			GameDesc->m_menuScriptHeight, UIDrawScale()) + m_z + Map->m_shiftY;
+		return UI_SCALING::UntransformCanvasAxis(
+				   projectedY,
+				   graph->m_height,
+				   GameDesc->m_menuScriptHeight,
+				   UIDrawScale()
+			   ) +
+			   m_z + Map->m_shiftY;
 	}
 	return UI_SCALING::UntransformScriptAxis(projectedY, graph->m_height, UIDrawScale(), UIAnchorY()) + m_z +
 		   Map->m_shiftY;
@@ -789,10 +1176,7 @@ SPRITE* SPRITE::SeekEnemy()
 	}
 	float bestDist = range + 1.0f;
 
-
-
-	const bool flagmanOnly = GameDesc->m_enemySearchRules == GAME_ENEMY_SEARCH_FLAGMAN &&
-		(s->m_flag & 0x1800) == 0x800;
+	const bool flagmanOnly = GameDesc->m_enemySearchRules == GAME_ENEMY_SEARCH_FLAGMAN && (s->m_flag & 0x1800) == 0x800;
 	SPRITE* c;
 	if (flagmanOnly) {
 		c = Map->Flagman(0);
@@ -808,10 +1192,12 @@ SPRITE* SPRITE::SeekEnemy()
 	}
 	while (c) {
 		VID* cv = c->m_vid;
-		if ((cv->m_unk0x0c & mask) && cv->m_defaultMaxHp &&
-			(((c->m_flag ^ s->m_flag) & 0x1800) || (s->m_vid->m_exData->m_unk0x04 & 0x80)) && !(cv->m_flag & 0x20000) &&
-			((c->m_flag & 0x1800) != 0x1000 || (s->m_vid->m_exData->m_unk0x04 & 0x80) ||
-			 ((Map->m_flag & 2) && (s->m_flag & 0x1800) == 0x800 && cv->m_sprClass == 21)) &&
+		const bool ignoreArmy = (flags & 0x80) != 0;
+		const bool targetArmy =
+			(ignoreArmy || (((c->m_flag ^ s->m_flag) & 0x1800) &&
+							((c->m_flag & 0x1800) != 0x1000 ||
+							 ((Map->m_flag & 2) && (s->m_flag & 0x1800) == 0x800 && cv->m_sprClass == 21))));
+		if ((cv->m_unk0x0c & mask) && cv->m_defaultMaxHp && targetArmy && !(cv->m_flag & 0x20000) &&
 			(!(cv->m_unk0x0c & 8) || !c->m_parent)) {
 			int ok = 1;
 			if (facing) {
@@ -963,7 +1349,10 @@ void SPRITE::CreateLink()
 		return;
 	}
 	float xoff, yoff;
-	if (link->m_flag & 0x2000000) {
+	// The 2001 data stores the authored link offset directly in the OBJ
+	// record. The direction-based fallback belongs to the later games and
+	// detached Khon Hunter rotors from their helicopter bodies.
+	if ((link->m_flag & 0x2000000) || GameDesc->m_id == GAME_KHON_HUNTER) {
 		xoff = m_vid->m_unk0x4c;
 		yoff = -m_vid->m_unk0x50;
 	}
@@ -978,11 +1367,11 @@ void SPRITE::CreateLink()
 			yoff = scale * (yoff - m_vid->m_unk0x54) + m_vid->m_unk0x54;
 		}
 	}
-	SPRITE* newLink = Map->CreateSprite(m_vid->m_unk0x5c, xoff + m_x, yoff + m_y,
-		m_vid->m_unk0x54 + m_z, ANGLE(m_dir), 0);
+	SPRITE* newLink =
+		Map->CreateSprite(m_vid->m_unk0x5c, xoff + m_x, yoff + m_y, m_vid->m_unk0x54 + m_z, ANGLE(m_dir), 0);
 
-
-	if (newLink && HasMenuScriptLayout()) newLink->SetMenuScriptLayout(UIScale());
+	if (newLink && HasMenuScriptLayout())
+		newLink->SetMenuScriptLayout(UIScale());
 	AddLink(newLink);
 	if (m_child) {
 		m_child->ChangeArmy((m_flag >> 11) & 3);
@@ -1065,10 +1454,11 @@ void SPRITE::AddActionAfterStop(int p_cmd, decomp_intptr p_a, decomp_intptr p_b,
 void SPRITE::ResetActionStack()
 {
 	for (int i = 0; i < m_actions.m_n; ++i) {
-		if (m_actions.m_data[i].m_cmdByte == 74) {
-			if (m_actions.m_data[i].m_a) {
-				((SPRITE*) m_actions.m_data[i].m_a)->Release();
-			}
+		ACT& act = m_actions.m_data[i];
+		if ((act.m_cmd & 0xff) == 74 && act.m_a) {
+			auto* target = (SPRITE*) act.m_a;
+			act.m_a = 0;
+			target->Release();
 		}
 	}
 	m_actions.Release();
@@ -1187,6 +1577,82 @@ void SPRITE::CreateChildAndPlaySFX(int p_ani)
 }
 
 // FUNCTION: ALIEN 0x446480
+// FUNCTION: ALIEN 0x446760
+void SPRITE::InsertItem(int p_vidIdx)
+{
+	if (!m_exData) {
+		m_exData = new EX_SPRITE_DATA(this);
+	}
+
+	LIST_INT* list = &m_exData->m_list;
+	int max = list->m_max;
+	int n = list->m_n;
+	if (n >= max) {
+		int newMax = 2 * max + 4;
+		if (newMax > max) {
+			int* oldData = list->m_data;
+			list->m_data = new int[newMax];
+			if (!list->m_data) {
+				MYERROR::LogExit(::Error, "!!!ERROR!!!::LIST: Not enough memory %i", newMax);
+			}
+			if (oldData) {
+				for (int i = 0; i < list->m_max; ++i) {
+					list->m_data[i] = oldData[i];
+				}
+				delete[] oldData;
+			}
+			list->m_max = newMax;
+		}
+	}
+	list->m_data[list->m_n++] = p_vidIdx;
+}
+
+// STUB: ALIEN 0x446810
+int SPRITE::InsertUniqueItem(int p_vidIdx)
+{
+	if (!m_exData) {
+		m_exData = new EX_SPRITE_DATA(this);
+	}
+
+	LIST_INT* list = &m_exData->m_list;
+	int n = list->m_n;
+	int i = n;
+	if (i) {
+		int* p = list->m_data + n;
+		do {
+			--i;
+			if (*--p != p_vidIdx) {
+				continue;
+			}
+			if (i >= 0) {
+				return 1;
+			}
+			break;
+		} while (i);
+	}
+
+	int max = list->m_max;
+	if (list->m_n >= max) {
+		int newMax = 2 * max + 4;
+		if (newMax > max) {
+			int* oldData = list->m_data;
+			list->m_data = new int[newMax];
+			if (!list->m_data) {
+				MYERROR::LogExit(::Error, "!!!ERROR!!!::LIST: Not enough memory %i", newMax);
+			}
+			if (oldData) {
+				for (int i = 0; i < list->m_max; ++i) {
+					list->m_data[i] = oldData[i];
+				}
+				delete[] oldData;
+			}
+			list->m_max = newMax;
+		}
+	}
+	list->m_data[list->m_n++] = p_vidIdx;
+	return 0;
+}
+
 STRING SPRITE::GetTextItems()
 {
 	STRING result;

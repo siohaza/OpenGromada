@@ -23,9 +23,11 @@ public:
 
 	int NVidUnderCursor() const;
 	unsigned int NDirUnderCursor() const;
+	SPRITE* FindNamedSprite(const STRING& p_name, int p_vid) const;
 	int Load(const STRING& p_name, int p_opt = 0);
 	int DeleteFromFile(const STRING& p_name);
 	void DeleteAll();
+	void ForgetFrame(SPRITE* p_frame);
 	void ClearScriptCanvas();
 	bool HasScriptCanvas() const;
 	int ScriptCanvasWidth() const;

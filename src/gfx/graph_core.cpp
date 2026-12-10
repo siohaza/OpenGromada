@@ -6,8 +6,6 @@
 #include "game/map.h"
 #include "game/settings.h"
 #include "gfx/display_math.h"
-#include "gfx/gpu_backend.h"
-#include "gfx/gpu_graph.h"
 #include "gfx/graph.h"
 #include "gfx/texture.h"
 #include "platform/paths.h"
@@ -157,6 +155,25 @@ void ADAPTER::EnumDisplayModes(unsigned int p_display, SETTINGS* p_settings)
 	const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(id);
 	if (desktop) {
 		AddMode(desktop->w, desktop->h, 32);
+		static const int commonModes[][2] = {
+			{1280, 720},
+			{1280, 800},
+			{1366, 768},
+			{1440, 900},
+			{1600, 900},
+			{1680, 1050},
+			{1920, 1080},
+			{1920, 1200},
+			{2560, 1440},
+			{2560, 1600},
+			{3440, 1440},
+			{3840, 2160},
+		};
+		for (const auto& mode : commonModes) {
+			if (mode[0] <= desktop->w && mode[1] <= desktop->h) {
+				AddMode(mode[0], mode[1], 32);
+			}
+		}
 	}
 
 	if (p_settings && m_noModes == 0) {
@@ -253,14 +270,16 @@ GRAPH_CORE::GRAPH_CORE(SETTINGS* p_settings)
 	DISPLAY_MATH::RESOLUTION desktop = DesktopResolution(m_displayID);
 	DISPLAY_MATH::RESOLUTION usable = UsableResolution(m_displayID);
 	m_automaticResolution = p_settings->m_desktopResolution != 0;
-	DISPLAY_MATH::RESOLUTION output = DISPLAY_MATH::ResolveOutput(p_settings->m_screenX,
-																  p_settings->m_screenY,
-																  desktop.m_width,
-																  desktop.m_height,
-																  usable.m_width,
-																  usable.m_height,
-																  m_automaticResolution != 0,
-																  p_settings->m_fullscreen != 0);
+	DISPLAY_MATH::RESOLUTION output = DISPLAY_MATH::ResolveOutput(
+		p_settings->m_screenX,
+		p_settings->m_screenY,
+		desktop.m_width,
+		desktop.m_height,
+		usable.m_width,
+		usable.m_height,
+		m_automaticResolution != 0,
+		p_settings->m_fullscreen != 0
+	);
 	m_outputWidth = output.m_width;
 	m_outputHeight = output.m_height;
 	m_renderWidth = p_settings->m_renderWidth;
@@ -274,31 +293,37 @@ GRAPH_CORE::GRAPH_CORE(SETTINGS* p_settings)
 
 void GRAPH_CORE::ResolveDisplaySize()
 {
-	DISPLAY_MATH::RESOLUTION logical = DISPLAY_MATH::ResolveInternal(m_outputWidth,
-																	 m_outputHeight,
-																	 m_renderWidth,
-																	 m_nativeResolution != 0,
-																	 GameDesc->m_uiBaseHeight);
+	DISPLAY_MATH::RESOLUTION logical = DISPLAY_MATH::ResolveInternal(
+		m_outputWidth,
+		m_outputHeight,
+		m_renderWidth,
+		m_nativeResolution != 0,
+		GameDesc->m_uiBaseHeight
+	);
 	if (m_renderWidth <= 0 && GameDesc->m_fixedFrameWidth > 0) {
 		logical = {GameDesc->m_fixedFrameWidth, GameDesc->m_fixedFrameHeight};
 	}
 	m_width = (float) logical.m_width;
 	m_height = (float) logical.m_height;
-	m_uiScale = DISPLAY_MATH::ResolveUIScale(logical.m_width,
-											 logical.m_height,
-											 m_uiScaleSetting,
-											 GameDesc->m_uiBaseWidth,
-											 GameDesc->m_uiBaseHeight);
+	m_uiScale = DISPLAY_MATH::ResolveUIScale(
+		logical.m_width,
+		logical.m_height,
+		m_uiScaleSetting,
+		GameDesc->m_uiBaseWidth,
+		GameDesc->m_uiBaseHeight
+	);
 	m_uiPresentationScale = 1.0f;
 }
 
 int GRAPH_CORE::ConfigureFrameForMap(float p_mapWidth, float p_mapHeight, int p_gameplay)
 {
-	DISPLAY_MATH::RESOLUTION target = DISPLAY_MATH::ResolveInternal(m_outputWidth,
-																	m_outputHeight,
-																	m_renderWidth,
-																	m_nativeResolution != 0,
-																	GameDesc->m_uiBaseHeight);
+	DISPLAY_MATH::RESOLUTION target = DISPLAY_MATH::ResolveInternal(
+		m_outputWidth,
+		m_outputHeight,
+		m_renderWidth,
+		m_nativeResolution != 0,
+		GameDesc->m_uiBaseHeight
+	);
 	bool mapSafeNative = p_gameplay && m_nativeResolution && std::isfinite(p_mapWidth) && std::isfinite(p_mapHeight) &&
 						 p_mapWidth > 0.0f && p_mapHeight > 0.0f && p_mapWidth <= (float) INT_MAX &&
 						 p_mapHeight <= (float) INT_MAX;
@@ -306,11 +331,13 @@ int GRAPH_CORE::ConfigureFrameForMap(float p_mapWidth, float p_mapHeight, int p_
 		target = {GameDesc->m_fixedFrameWidth, GameDesc->m_fixedFrameHeight};
 	}
 	if (mapSafeNative) {
-		target = DISPLAY_MATH::ResolveMapSafeInternal(target,
-													  {m_outputWidth, m_outputHeight},
-													  (int) p_mapWidth,
-													  (int) p_mapHeight,
-													  GameDesc->m_uiBaseHeight);
+		target = DISPLAY_MATH::ResolveMapSafeInternal(
+			target,
+			{m_outputWidth, m_outputHeight},
+			(int) p_mapWidth,
+			(int) p_mapHeight,
+			GameDesc->m_uiBaseHeight
+		);
 	}
 	return ConfigureFrameSize(target.m_width, target.m_height, mapSafeNative ? 1 : 0);
 }
@@ -323,16 +350,20 @@ int GRAPH_CORE::ConfigureFrameForTerrain(int p_width, int p_height)
 int GRAPH_CORE::ConfigureFrameSize(int p_width, int p_height, int p_mapSafeNative)
 {
 	DISPLAY_MATH::RESOLUTION target = {p_width, p_height};
-	const int targetUIScale = p_mapSafeNative ? DISPLAY_MATH::ResolveGameplayUIScale(m_outputWidth,
-																					 m_outputHeight,
-																					 m_uiScaleSetting,
-																					 GameDesc->m_uiBaseWidth,
-																					 GameDesc->m_uiBaseHeight)
-											  : DISPLAY_MATH::ResolveUIScale(target.m_width,
-																			 target.m_height,
-																			 m_uiScaleSetting,
-																			 GameDesc->m_uiBaseWidth,
-																			 GameDesc->m_uiBaseHeight);
+	const int targetUIScale = p_mapSafeNative ? DISPLAY_MATH::ResolveGameplayUIScale(
+													m_outputWidth,
+													m_outputHeight,
+													m_uiScaleSetting,
+													GameDesc->m_uiBaseWidth,
+													GameDesc->m_uiBaseHeight
+												)
+											  : DISPLAY_MATH::ResolveUIScale(
+													target.m_width,
+													target.m_height,
+													m_uiScaleSetting,
+													GameDesc->m_uiBaseWidth,
+													GameDesc->m_uiBaseHeight
+												);
 	float targetUIPresentationScale = 1.0f;
 	if (p_mapSafeNative && (target.m_width < m_outputWidth || target.m_height < m_outputHeight) && m_outputWidth > 0 &&
 		m_outputHeight > 0) {
@@ -359,13 +390,12 @@ int GRAPH_CORE::ConfigureFrameSize(int p_width, int p_height, int p_mapSafeNativ
 	}
 
 	const size_t zCount = (size_t) target.m_width * (size_t) target.m_height;
-	unsigned short* replacementZ =
-		GPU_RENDER::Active() ? nullptr : (unsigned short*) operator new(zCount * sizeof(unsigned short), std::nothrow);
-	if (!replacementZ && !GPU_RENDER::Active()) {
+	unsigned short* replacementZ = (unsigned short*) operator new(zCount * sizeof(unsigned short), std::nothrow);
+	if (!replacementZ) {
 		MYERROR::Log(::Error, "Unable to allocate render depth %ix%i", target.m_width, target.m_height);
 		return -1;
 	}
-	for (size_t i = 0; replacementZ && i < zCount; ++i) {
+	for (size_t i = 0; i < zCount; ++i) {
 		replacementZ[i] = 0x03ff;
 	}
 
@@ -388,8 +418,6 @@ int GRAPH_CORE::ConfigureFrameSize(int p_width, int p_height, int p_mapSafeNativ
 	m_effectStart[5] = 0;
 	free(m_screen);
 	m_screen = 0;
-	GPU_RENDER::Release(m_gpuScreen);
-	m_gpuScreen = 0;
 	ClearScreen(BLACK);
 	operator delete(oldZ);
 
@@ -426,9 +454,6 @@ GRAPH_CORE::~GRAPH_CORE()
 
 void GRAPH_CORE::ReleaseFrameBuffer()
 {
-	GPU_RENDER::Forget(m_snowRamp);
-	GPU_RENDER::Release(m_gpuScreen);
-	m_gpuScreen = 0;
 	if (m_zbuffer) {
 		operator delete(m_zbuffer);
 		m_zbuffer = 0;
@@ -448,15 +473,13 @@ int GRAPH_CORE::CreateFrameBuffer()
 		return 1;
 	}
 
-	// The renderer owns the colour pixels; nothing is copied on the way to the
-	// screen.
 	m_color = Platform_RenderPixels();
 	m_pitch = Platform_RenderPitch();
-	if (!m_color && !GPU_RENDER::Active()) {
+	if (!m_color) {
 		return 1;
 	}
 
-	m_zbuffer = GPU_RENDER::Active() ? nullptr : operator new(2 * (size_t) w * (size_t) h);
+	m_zbuffer = operator new(2 * (size_t) w * (size_t) h);
 	m_zpitch = w;
 	return 0;
 }
@@ -474,21 +497,25 @@ int GRAPH_CORE::Init()
 		}
 	}
 
-	if (Platform_RenderOpen(GameDesc->m_title,
-							m_outputWidth,
-							m_outputHeight,
-							w,
-							h,
-							(m_flags & 0x80) != 0,
-							m_automaticResolution,
-							m_displayID)) {
+	if (Platform_RenderOpen(
+			GameDesc->m_title,
+			m_outputWidth,
+			m_outputHeight,
+			w,
+			h,
+			(m_flags & 0x80) != 0,
+			m_automaticResolution,
+			m_displayID
+		)) {
 		if (::Error) {
-			MYERROR::Error(::Error,
-						   "GRAPH",
-						   3,
-						   // STRING: ALIEN 0x47f1f8
-						   "3dDevice",
-						   0);
+			MYERROR::Error(
+				::Error,
+				"GRAPH",
+				3,
+				// STRING: ALIEN 0x47f1f8
+				"3dDevice",
+				0
+			);
 		}
 		return 1;
 	}
@@ -497,24 +524,28 @@ int GRAPH_CORE::Init()
 
 	if (CreateFrameBuffer()) {
 		if (::Error) {
-			MYERROR::Error(::Error,
-						   "GRAPH",
-						   3,
-						   // STRING: ALIEN 0x47f1d8
-						   "tempBuffer",
-						   0);
+			MYERROR::Error(
+				::Error,
+				"GRAPH",
+				3,
+				// STRING: ALIEN 0x47f1d8
+				"tempBuffer",
+				0
+			);
 		}
 		return 1;
 	}
 
-	MYERROR::Log(::Error,
-				 // STRING: ALIEN 0x47f204
-				 "Selected output %ix%i, render %.0fx%.0f %s",
-				 m_outputWidth,
-				 m_outputHeight,
-				 m_width,
-				 m_height,
-				 GetPixelFormat(D3DFMT_A8R8G8B8).m_str);
+	MYERROR::Log(
+		::Error,
+		// STRING: ALIEN 0x47f204
+		"Selected output %ix%i, render %.0fx%.0f %s",
+		m_outputWidth,
+		m_outputHeight,
+		m_width,
+		m_height,
+		GetPixelFormat(D3DFMT_A8R8G8B8).m_str
+	);
 	return 0;
 }
 
@@ -642,10 +673,6 @@ int GRAPH_CORE::SetViewPort(float p_x1, float p_y1, float p_x2, float p_y2)
 // FUNCTION: ALIEN 0x402600
 void GRAPH_CORE::ClearScreen(COLOR p_color)
 {
-	if (GPU_RENDER::Active()) {
-		GPU_RENDER::Clear(p_color.m_value, 0x03ff);
-		return;
-	}
 	int h = (int) m_height;
 	if (m_color) {
 		unsigned int* dst = (unsigned int*) m_color;
@@ -706,13 +733,6 @@ void GRAPH_CORE::Effect(int p_effect, int p_a, int p_b, int p_duration)
 		return;
 	}
 	if (p_effect == 5) {
-		if (GPU_RENDER::Active()) {
-			GPU_GRAPH::Snapshot(this);
-			m_effectStart[10] = 0;
-			m_effectStart[9] = 0;
-			m_effectStart[3] = 0;
-			return;
-		}
 		if (!m_color) {
 			return;
 		}
@@ -744,7 +764,7 @@ void GRAPH_CORE::Effect(int p_effect, int p_a, int p_b, int p_duration)
 // STUB: ALIEN 0x402820
 int GRAPH_CORE::CopyToZBuffer(int* p_dst, int* p_src, void* p_texture)
 {
-	if (!p_dst || !p_src || !p_texture || (!m_zbuffer && !GPU_RENDER::Active())) {
+	if (!p_dst || !p_src || !p_texture || !m_zbuffer) {
 		return 0;
 	}
 
@@ -838,10 +858,6 @@ int GRAPH_CORE::CopyToZBuffer(int* p_dst, int* p_src, void* p_texture)
 	int srcY = (int) ((int64_t) srcRect.top + yBegin);
 	int width = (int) (xEnd - xBegin);
 	int height = (int) (yEnd - yBegin);
-	if (GPU_RENDER::Active()) {
-		GPU_GRAPH::CopyDepth(texture, dstX, dstY, srcX, srcY, width, height);
-		return 0;
-	}
 	RECT locked = {srcX, srcY, srcX + width, srcY + height};
 	int srcPitch = 0;
 	const unsigned char* src = (const unsigned char*) texture->Lock(&srcPitch, &locked);
@@ -1021,11 +1037,13 @@ static void DrawWeatherLine(GRAPH_CORE* graph, const unsigned char* first, const
 	}
 }
 
-static void DrawShadowTriangle(GRAPH_CORE* p_graph,
-							   SHADOW_POINT p_a,
-							   SHADOW_POINT p_b,
-							   SHADOW_POINT p_c,
-							   unsigned int p_color)
+static void DrawShadowTriangle(
+	GRAPH_CORE* p_graph,
+	SHADOW_POINT p_a,
+	SHADOW_POINT p_b,
+	SHADOW_POINT p_c,
+	unsigned int p_color
+)
 {
 	if (!std::isfinite(p_a.m_x) || !std::isfinite(p_a.m_y) || !std::isfinite(p_b.m_x) || !std::isfinite(p_b.m_y) ||
 		!std::isfinite(p_c.m_x) || !std::isfinite(p_c.m_y)) {
@@ -1168,10 +1186,6 @@ static void DrawShadowTriangle(GRAPH_CORE* p_graph,
 // FUNCTION: ALIEN 0x402a20
 int GRAPH_CORE::DrawPrimitive(int p_type, unsigned int p_fvf, void* p_verts, unsigned int p_stride, int p_count)
 {
-	if (GPU_RENDER::Active()) {
-		GPU_GRAPH::Primitive(this, p_type, p_fvf, p_verts, p_stride, p_count);
-		return 0;
-	}
 	const unsigned int shadowFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR;
 	const bool weather = p_type == D3DPT_LINELIST && p_fvf == 0x44 && p_stride == 0x14;
 	if ((!weather && (p_type != D3DPT_TRIANGLESTRIP || p_fvf != shadowFvf || p_stride != 0x18)) || !p_verts ||
@@ -1220,12 +1234,14 @@ void GRAPH_CORE::ReloadPalettes()
 	delete m_texE0C;
 	m_texE0C = new TEXTURE(width, height, D3DFMT_P8, 0);
 	if (!m_texE0C->m_data && ::Error) {
-		MYERROR::Error(::Error,
-					   "GRAPH",
-					   3,
-					   // STRING: ALIEN 0x483f2c
-					   "Light at RelodPalette()",
-					   0);
+		MYERROR::Error(
+			::Error,
+			"GRAPH",
+			3,
+			// STRING: ALIEN 0x483f2c
+			"Light at RelodPalette()",
+			0
+		);
 	}
 	if (m_texE0C->m_format == D3DFMT_P8) {
 		unsigned int palette[256];
@@ -1234,9 +1250,11 @@ void GRAPH_CORE::ReloadPalettes()
 		}
 		m_texE0C->SetPalette(palette);
 	}
-	MYERROR::Log(::Error,
-				 // STRING: ALIEN 0x483f1c
-				 "ReloadPalettes");
+	MYERROR::Log(
+		::Error,
+		// STRING: ALIEN 0x483f1c
+		"ReloadPalettes"
+	);
 }
 
 // FUNCTION: ALIEN 0x402bc0
@@ -1394,49 +1412,14 @@ int GRAPH_CORE::Resume()
 
 int GRAPH_CORE::FillRect(float p_x1, float p_y1, float p_x2, float p_y2, unsigned int p_color, unsigned int p_specular)
 {
-	if (GPU_RENDER::Active()) {
-		if (!std::isfinite(p_x1) || !std::isfinite(p_y1) || !std::isfinite(p_x2) || !std::isfinite(p_y2)) {
-			return 0;
-		}
-		GPU_GRAPH::Fill(this,
-						(int) std::clamp(std::min(p_x1, p_x2), 0.0f, (float) GPU_RENDER::Width()),
-						(int) std::clamp(std::min(p_y1, p_y2), 0.0f, (float) GPU_RENDER::Height()),
-						(int) std::clamp(std::max(p_x1, p_x2), 0.0f, (float) GPU_RENDER::Width()),
-						(int) std::clamp(std::max(p_y1, p_y2), 0.0f, (float) GPU_RENDER::Height()),
-						p_color,
-						p_specular);
-		return 0;
-	}
-	if (!m_color && !GPU_RENDER::Active()) {
+	if (!m_color || !std::isfinite(p_x1) || !std::isfinite(p_y1) || !std::isfinite(p_x2) || !std::isfinite(p_y2)) {
 		return 0;
 	}
 
-	int x0 = (int) p_x1;
-	int y0 = (int) p_y1;
-	int x1 = (int) p_x2;
-	int y1 = (int) p_y2;
-	if (x0 > x1) {
-		int t = x0;
-		x0 = x1;
-		x1 = t;
-	}
-	if (y0 > y1) {
-		int t = y0;
-		y0 = y1;
-		y1 = t;
-	}
-	if (x0 < (int) m_viewXMin) {
-		x0 = (int) m_viewXMin;
-	}
-	if (y0 < (int) m_viewYMin) {
-		y0 = (int) m_viewYMin;
-	}
-	if (x1 > (int) m_viewXMax) {
-		x1 = (int) m_viewXMax;
-	}
-	if (y1 > (int) m_viewYMax) {
-		y1 = (int) m_viewYMax;
-	}
+	const int x0 = (int) std::clamp(std::max(std::min(p_x1, p_x2), m_viewXMin), 0.0f, m_width);
+	const int y0 = (int) std::clamp(std::max(std::min(p_y1, p_y2), m_viewYMin), 0.0f, m_height);
+	const int x1 = (int) std::clamp(std::min(std::max(p_x1, p_x2), m_viewXMax), 0.0f, m_width);
+	const int y1 = (int) std::clamp(std::min(std::max(p_y1, p_y2), m_viewYMax), 0.0f, m_height);
 	if (x0 >= x1 || y0 >= y1) {
 		return 0;
 	}
@@ -1581,13 +1564,8 @@ int RGB16_gMask = 0x7e0;
 // FUNCTION: ALIEN 0x41eba0
 void GRAPH::PutPixel(float p_x, float p_y, COLOR p_color)
 {
-	if (p_x >= m_viewXMin && p_x < m_viewXMax && p_y >= m_viewYMin && p_y < m_viewYMax) {
-		if (GPU_RENDER::Active()) {
-			if (p_x >= 0 && p_y >= 0 && p_x < GPU_RENDER::Width() && p_y < GPU_RENDER::Height()) {
-				GPU_GRAPH::RawRect((int) p_x, (int) p_y, (int) p_x + 1, (int) p_y + 1, p_color.m_value);
-			}
-			return;
-		}
+	if (p_x >= m_viewXMin && p_x < m_viewXMax && p_y >= m_viewYMin && p_y < m_viewYMax && p_x >= 0 && p_x < m_width &&
+		p_y >= 0 && p_y < m_height) {
 		GRAPH_CORE* g = (GRAPH_CORE*) this;
 		if (!g->m_color) {
 			return;
@@ -1600,17 +1578,11 @@ void GRAPH::PutPixel(float p_x, float p_y, COLOR p_color)
 void GRAPH::PutBigPixel(float p_x, float p_y, COLOR p_color)
 {
 	GRAPH_CORE* g = (GRAPH_CORE*) this;
-	if (GPU_RENDER::Active()) {
-		if (p_x >= m_viewXMin && p_y >= m_viewYMin && m_viewXMax - 1.0f > p_x && m_viewYMax - 1.0f > p_y && p_x >= 0 &&
-			p_y >= 0 && p_x < GPU_RENDER::Width() - 1.0f && p_y < GPU_RENDER::Height() - 1.0f) {
-			GPU_GRAPH::RawRect((int) p_x, (int) p_y, (int) p_x + 2, (int) p_y + 2, p_color.m_value);
-		}
-		return;
-	}
 	if (!g->m_color) {
 		return;
 	}
-	if (p_x >= m_viewXMin && p_y >= m_viewYMin && m_viewXMax - 1.0f > p_x && m_viewYMax - 1.0f > p_y) {
+	if (p_x >= m_viewXMin && p_y >= m_viewYMin && m_viewXMax - 1.0f > p_x && m_viewYMax - 1.0f > p_y && p_x >= 0 &&
+		p_x < m_width - 1.0f && p_y >= 0 && p_y < m_height - 1.0f) {
 		int px = (int) p_x;
 		int py = (int) p_y;
 		unsigned int* pixels = (unsigned int*) g->m_color;

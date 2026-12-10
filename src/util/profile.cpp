@@ -92,27 +92,42 @@ std::string Cp1251ToUtf8(const char* p_value)
 
 void ReportExpansionLimit(const STRING& p_name, const STRING& p_app, const STRING& p_key, const char* p_reason)
 {
-	fprintf(stderr, "PROFILE[%s] %s [%s] %s: reference expansion stopped (%s)\n",
-		GameDesc->m_profileId, p_name.m_str, p_app.m_str, p_key.m_str, p_reason);
+	fprintf(
+		stderr,
+		"PROFILE[%s] %s [%s] %s: reference expansion stopped (%s)\n",
+		GameDesc->m_profileId,
+		p_name.m_str,
+		p_app.m_str,
+		p_key.m_str,
+		p_reason
+	);
 	if (Error) {
-		MYERROR::Log(Error, "PROFILE %s [%s] %s: reference expansion stopped (%s)\n",
-			p_name.m_str, p_app.m_str, p_key.m_str, p_reason);
+		MYERROR::Log(
+			Error,
+			"PROFILE %s [%s] %s: reference expansion stopped (%s)\n",
+			p_name.m_str,
+			p_app.m_str,
+			p_key.m_str,
+			p_reason
+		);
 	}
 }
 
 std::string ExpandProfileReferences(
-	INI_FILE& p_ini, const STRING& p_name, const STRING& p_app, const STRING& p_key,
-	const char* p_value, const STRING& p_default)
+	INI_FILE& p_ini,
+	const STRING& p_name,
+	const STRING& p_app,
+	const STRING& p_key,
+	const char* p_value,
+	const STRING& p_default
+)
 {
-
-
-
-
 
 	constexpr size_t maxBytes = 4095;
 	constexpr size_t maxSubstitutions = 128;
 	size_t inputSize = 0;
-	while (inputSize <= maxBytes && p_value[inputSize]) ++inputSize;
+	while (inputSize <= maxBytes && p_value[inputSize])
+		++inputSize;
 	std::string value(p_value, std::min(inputSize, maxBytes));
 	if (inputSize > maxBytes) {
 		ReportExpansionLimit(p_name, p_app, p_key, "4095-byte input limit");
@@ -121,18 +136,24 @@ std::string ExpandProfileReferences(
 	seen.insert(value);
 	for (size_t count = 0; count < maxSubstitutions; ++count) {
 		const size_t begin = value.find('{');
-		if (begin == std::string::npos) return value;
+		if (begin == std::string::npos)
+			return value;
 		const size_t colon = value.find(':', begin + 1);
-		if (colon == std::string::npos) return value;
+		if (colon == std::string::npos)
+			return value;
 		const size_t end = value.find('}', colon + 1);
-		if (end == std::string::npos) return value;
+		if (end == std::string::npos)
+			return value;
 		const std::string section = value.substr(begin + 1, colon - begin - 1);
 		const std::string key = value.substr(colon + 1, end - colon - 1);
 		const char* replacement = p_ini.Get(section.c_str(), key.c_str());
-		if (!replacement) replacement = p_default.m_str;
-		if (!*replacement) return value;
+		if (!replacement)
+			replacement = p_default.m_str;
+		if (!*replacement)
+			return value;
 		size_t replacementSize = 0;
-		while (replacementSize < maxBytes && replacement[replacementSize]) ++replacementSize;
+		while (replacementSize < maxBytes && replacement[replacementSize])
+			++replacementSize;
 		const size_t remaining = value.size() - (end - begin + 1);
 		if (replacementSize > maxBytes - remaining) {
 			ReportExpansionLimit(p_name, p_app, p_key, "4095-byte output limit");
@@ -181,7 +202,6 @@ STRING PROFILE::GetString(const STRING& p_app, const STRING& p_key, const STRING
 	if (GameDesc->m_expandProfileReferences) {
 		expanded = ExpandProfileReferences(ini, m_name, p_app, p_key, value ? value : p_default.m_str, p_default);
 		if (!value) {
-
 
 			return STRING(expanded.c_str());
 		}

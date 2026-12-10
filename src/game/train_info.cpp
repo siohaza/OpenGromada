@@ -117,8 +117,6 @@ TRAIN_INFO::TRAIN_INFO(const ENGINE* p_engine)
 	m_unk0x38 = 0;
 	m_unk0x08 = TRAIN_INFO_UNSET;
 
-
-
 	std::unordered_set<const ENGINE*> seen;
 	std::vector<const ENGINE*> cars;
 	auto collect = [&](const ENGINE* first, bool forward) {

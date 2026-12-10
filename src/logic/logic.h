@@ -7,8 +7,13 @@
 #include "util/named_list_string.h"
 #include "util/string.h"
 
+#include <array>
 #include <cstring>
 #include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -18,8 +23,8 @@ namespace LOGIC_BYTECODE
 inline int ReadInt32(const char* p_data)
 {
 	const auto* bytes = reinterpret_cast<const unsigned char*>(p_data);
-	uint32_t value = uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) |
-		(uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
+	uint32_t value =
+		uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
 	int32_t result;
 	std::memcpy(&result, &value, sizeof(result));
 	return result;
@@ -28,7 +33,8 @@ inline int ReadInt32(const char* p_data)
 inline void WriteInt32(char* p_data, int p_value)
 {
 	uint32_t value = uint32_t(p_value);
-	for (int i = 0; i < 4; ++i) p_data[i] = char(value >> (8 * i));
+	for (int i = 0; i < 4; ++i)
+		p_data[i] = char(value >> (8 * i));
 }
 
 } // namespace LOGIC_BYTECODE
@@ -38,6 +44,7 @@ class STRING;
 class STREAM;
 
 // script: Owns the value stack, symbol tables, bytecode, and parser cursor.
+
 class LOGIC {
 public:
 	LIST_LOGICSTACK m_stack;         // 0x00
@@ -66,7 +73,6 @@ public:
 	int m_actionN[256];
 	int m_externalArgs[256];
 
-
 	bool m_runtimeFault = false;
 	int m_runtimeOffset = -1;
 
@@ -94,6 +100,7 @@ public:
 	void RebuildExternalSignatures();
 	int LoadLGC(const STRING& p_name);
 	int Load(const STRING& p_name);
+	void SetGromadaDialect(bool p_enabled) { m_gromadaDialect = p_enabled; }
 	int LoadVar(STREAM* p_stream);
 	int func();
 	int GetActionN(int p_n);
@@ -123,11 +130,19 @@ public:
 	int Word(const char* p_word);
 	int WordEnd(const char* p_word);
 	int CallFunction(int p_fn, const SPRITE* p_a, const SPRITE* p_b, int p_c);
+	void BindExternalDispatch(std::function<void(int)> p_dispatch);
+	void DeletePointerToObject(void* p_object);
 	void PushStr(const STRING& p_value);
 	void PushInt(int p_value);
 	void PushObject(const void* p_object);
 	int SetNoElement(int p_value);
 	int SaveVar(STREAM* p_stream);
+
+private:
+	std::function<void(int)> m_externalDispatch;
+	int CallWithValues(int p_fn, const LOGICSTACK& p_a, const LOGICSTACK& p_b, const LOGICSTACK& p_c);
+	int LoadLegacyLgd(std::span<const char> p_bytes);
+	bool m_gromadaDialect = false;
 };
 
 #endif

@@ -4,6 +4,7 @@
 #include "gfx/texture.h"
 #include "util/angle.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -76,17 +77,22 @@ const TILE* Acquire(TEXTURE* p_source, const int* p_srcRect, int p_dstWidth, int
 	if (!p_source || !p_source->m_data || !p_srcRect || p_dstWidth <= 0 || p_dstHeight <= 0) {
 		return 0;
 	}
-	const int srcW = p_srcRect[2] - p_srcRect[0];
-	const int srcH = p_srcRect[3] - p_srcRect[1];
-	if (srcW <= 0 || srcH <= 0 || p_srcRect[0] < 0 || p_srcRect[1] < 0 || p_srcRect[2] > p_source->m_width ||
-		p_srcRect[3] > p_source->m_height) {
+	const auto [srcLeft, srcRight] = std::minmax(p_srcRect[0], p_srcRect[2]);
+	const auto [srcTop, srcBottom] = std::minmax(p_srcRect[1], p_srcRect[3]);
+	const int srcW = srcRight - srcLeft;
+	const int srcH = srcBottom - srcTop;
+	if (srcW <= 0 || srcH <= 0 || srcLeft < 0 || srcTop < 0 || srcRight > p_source->m_width ||
+		srcBottom > p_source->m_height) {
 		return 0;
 	}
 	if (p_dstWidth > g_textureMaxWidth || p_dstHeight > g_textureMaxHeight) {
 		return 0;
 	}
 
-	const KEY key = {p_source, p_srcRect[0], p_srcRect[1], srcW, srcH, p_dstWidth, p_dstHeight, p_angle};
+	const bool flipX = p_srcRect[0] > p_srcRect[2];
+	const bool flipY = p_srcRect[1] > p_srcRect[3];
+	const KEY key =
+		{p_source, srcLeft, srcTop, flipX ? -srcW : srcW, flipY ? -srcH : srcH, p_dstWidth, p_dstHeight, p_angle};
 	std::map<KEY, ENTRY>& cache = Cache();
 	auto found = cache.find(key);
 	if (found != cache.end()) {
@@ -128,20 +134,10 @@ const TILE* Acquire(TEXTURE* p_source, const int* p_srcRect, int p_dstWidth, int
 				continue;
 			}
 
-			int sx = p_srcRect[0] + (int) (tileX * srcW / p_dstWidth);
-			int sy = p_srcRect[1] + (int) (tileY * srcH / p_dstHeight);
-			if (sx < p_srcRect[0]) {
-				sx = p_srcRect[0];
-			}
-			else if (sx >= p_srcRect[2]) {
-				sx = p_srcRect[2] - 1;
-			}
-			if (sy < p_srcRect[1]) {
-				sy = p_srcRect[1];
-			}
-			else if (sy >= p_srcRect[3]) {
-				sy = p_srcRect[3] - 1;
-			}
+			const int column = std::clamp((int) (tileX * srcW / p_dstWidth), 0, srcW - 1);
+			const int line = std::clamp((int) (tileY * srcH / p_dstHeight), 0, srcH - 1);
+			const int sx = flipX ? srcRight - 1 - column : srcLeft + column;
+			const int sy = flipY ? srcBottom - 1 - line : srcTop + line;
 			row[x] = TextureSampleArgb(p_source, sx, sy);
 		}
 	}
