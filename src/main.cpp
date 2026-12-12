@@ -91,7 +91,7 @@ int main(int argc, char** argv)
 
 	int result = 0;
 	if (GameDesc->m_id == GAME_GROMADA) {
-		result = std::getenv("OPENGROMADA_GROMADA_SCENE") ? GromadaSceneRun() : GromadaMapMain();
+		result = std::getenv("OPENGROMADA_GROMADA_SCENE") ? GromadaSceneRun() : GromadaMapMain(commandLine.m_str);
 	}
 	else if ((Map = new MAP_STEAM(commandLine, &Settings)) != nullptr) {
 		if (Map->m_flag & 4) {

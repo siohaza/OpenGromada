@@ -25,6 +25,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -294,8 +295,14 @@ static void DecodeDxtBlock(const unsigned char* p_src, bool p_dxt3, unsigned int
 		const unsigned int b = ((p_a & 0xff) * p_weightA + (p_b & 0xff) * p_weightB) / p_divisor;
 		return 0xff000000u | (r << 16) | (g << 8) | b;
 	};
-	palette[2] = mix(palette[0], palette[1], 1, 1, 2);
-	palette[3] = colors[0] > colors[1] ? mix(palette[0], palette[1], 1, 2, 3) : 0;
+	if (p_dxt3 || colors[0] > colors[1]) {
+		palette[2] = mix(palette[0], palette[1], 2, 1, 3);
+		palette[3] = mix(palette[0], palette[1], 1, 2, 3);
+	}
+	else {
+		palette[2] = mix(palette[0], palette[1], 1, 1, 2);
+		palette[3] = 0;
+	}
 	for (int y = 0; y < 4; ++y) {
 		for (int x = 0; x < 4; ++x) {
 			const int index = (indices >> (2 * (y * 4 + x))) & 3;
@@ -348,9 +355,10 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 			p_res->Fail("invalid tiled surface count");
 			return;
 		}
+		m_unk0x484 = static_cast<VID_TEXCOOR*>(operator new(sizeof(VID_TEXCOOR) * m_dotFrameCount));
+		std::uninitialized_value_construct_n(m_unk0x484, m_dotFrameCount);
 		if (surfaceCount == 0) {
 			m_unk0x488 = 0;
-			m_unk0x484 = new VID_TEXCOOR[(size_t) m_dotFrameCount]();
 			SetLayer();
 			return;
 		}
@@ -377,12 +385,15 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 		}
 		const bool hasDepth = (m_pixelFlag16 & 4) != 0;
 		const int textureSlots = surfaceCount * (hasDepth ? 2 : 1);
-		m_unk0x488 = (unsigned short) surfaceCount;
+		if (textureSlots > std::numeric_limits<short>::max()) {
+			p_res->Fail("too many tiled texture slots");
+			return;
+		}
+		m_unk0x488 = (unsigned short) textureSlots;
 		m_unk0x48c = (TEXTURE**) operator new(sizeof(TEXTURE*) * (size_t) textureSlots);
 		for (int t = 0; t < textureSlots; ++t) {
 			m_unk0x48c[t] = 0;
 		}
-		m_unk0x484 = new VID_TEXCOOR[(size_t) m_dotFrameCount]();
 
 		if (p_res->GoNext(0x46525553 /* 'SURF' */)) {
 			p_res->Fail("missing tiled SURF data");
@@ -419,15 +430,22 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 				return;
 			}
 			const int slot = t * (hasDepth ? 2 : 1);
-			const bool compressed = size < w * h * 2;
-			const bool dxt3 = compressed && (m_pixelFlag16 & 2) && (m_pixelFlag16 & 1);
-			const int format = compressed ? 21 : paletted ? 41 : rgba4444 ? 26 : 23;
+			const int rowBytes = w * (paletted ? 1 : 2);
+			const bool compressed = !paletted && size < rowBytes * h;
+			const int blockBytes = rgba4444 ? 16 : 8;
+			const int dxtBytes = ((w + 3) / 4) * ((h + 3) / 4) * blockBytes;
+			if (size != (compressed ? dxtBytes : rowBytes * h)) {
+				p_res->Fail("invalid tiled texture payload size");
+				return;
+			}
+			const int rawFormat = rgba4444 ? D3DFMT_A4R4G4B4 : D3DFMT_R5G6B5;
+			const int format = paletted ? D3DFMT_P8 : compressed ? D3DFMT_A8R8G8B8 : rawFormat;
 			m_unk0x48c[slot] = new TEXTURE(w, h, format, 0);
 			if (!m_unk0x48c[slot]->m_data) {
 				Error(3, "texture", 0);
 				return;
 			}
-			if (paletted && !compressed) {
+			if (paletted) {
 				unsigned int quads[256];
 				for (int p = 0; p < 256; ++p) {
 					const unsigned char* src = palette.data() + 3 * p;
@@ -442,24 +460,16 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 				return;
 			}
 			if (compressed) {
-				DecodeDxt(pixels.data(), w, h, dxt3, (unsigned int*) locked, pitch / 4);
+				DecodeDxt(pixels.data(), w, h, rgba4444, (unsigned int*) locked, pitch / 4);
 			}
 			else {
-				const int pixelBytes = paletted ? 1 : 2;
-				const int rowBytes = w * pixelBytes;
-				const int sourceRowBytes = size >= rowBytes * h ? rowBytes : (size >= w ? w : 0);
-				const int rows = sourceRowBytes ? std::min<int>(h, size / sourceRowBytes) : 0;
-				for (int y = 0; y < rows; ++y) {
-					memcpy(
-						(unsigned char*) locked + (size_t) pitch * y,
-						pixels.data() + (size_t) sourceRowBytes * y,
-						std::min<int>(rowBytes, sourceRowBytes)
-					);
+				for (int y = 0; y < h; ++y) {
+					memcpy((unsigned char*) locked + (size_t) pitch * y, pixels.data() + (size_t) rowBytes * y, rowBytes);
 				}
 			}
 			if (hasDepth) {
 				int zsize = 0;
-				if (p_res->Read(&zsize, 4) || zsize < 0 || zsize > 0x4000000) {
+				if (p_res->Read(&zsize, 4) || zsize != w * h * 2 || zsize > 0x4000000) {
 					p_res->Fail("invalid tiled depth size");
 					return;
 				}
@@ -468,19 +478,20 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 					p_res->Fail("truncated tiled depth data");
 					return;
 				}
-				m_unk0x48c[slot + 1] = new TEXTURE(w, h, 80, 2);
+				m_unk0x48c[slot + 1] = new TEXTURE(w, h, D3DFMT_D16, 2);
 				if (!m_unk0x48c[slot + 1] || !m_unk0x48c[slot + 1]->m_data) {
 					Error(3, "texture z surface", 0);
 					return;
 				}
 				int zpitch = 0;
 				void* zlocked = m_unk0x48c[slot + 1]->Lock(&zpitch, 0);
-				if (zlocked) {
-					const int zrow = w * 2;
-					const int zrows = std::min<int>(h, zsize / std::max(1, zrow));
-					for (int y = 0; y < zrows; ++y) {
-						memcpy((unsigned char*) zlocked + (size_t) zpitch * y, pixels.data() + (size_t) zrow * y, zrow);
-					}
+				if (!zlocked) {
+					Error(0, "texture z surface", 0);
+					return;
+				}
+				const int zrow = w * 2;
+				for (int y = 0; y < h; ++y) {
+					memcpy((unsigned char*) zlocked + (size_t) zpitch * y, pixels.data() + (size_t) zrow * y, zrow);
 				}
 			}
 		}
@@ -494,7 +505,6 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 			child.m_offsetY = frame.m_offsetY;
 			child.m_w = frame.m_width;
 			child.m_h = frame.m_height;
-			child.m_next = 0;
 			TEXTURE* texture = m_unk0x48c[child.m_texture];
 			if (texture) {
 				child.m_x = (int) std::lround(frame.m_u0 * texture->m_width);
@@ -736,7 +746,7 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 		if ((m_pixelFlag16 & 4) && i + 1 < (short) m_unk0x488) {
 
 			++i;
-			TEXTURE* ztex = new TEXTURE(w, h, 80, 2); // D16
+			TEXTURE* ztex = new TEXTURE(w, h, D3DFMT_D16, 2); // D16
 			m_unk0x48c[i] = ztex;
 			p_res->Read(&offset, 4);
 			if (m_unk0x48c[i]->m_data) {

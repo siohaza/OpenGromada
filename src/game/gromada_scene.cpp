@@ -60,8 +60,8 @@ struct VidUnit {
 	int anim = 0;
 	int frames = 0;
 	int dataSize = 0;
-	int hotspotX = 0;
-	int hotspotY = 0;
+	int canvasWidth = 0;
+	int canvasHeight = 0;
 	std::array<uint8_t, 16> actionFrames{};
 	size_t blob = 0;
 	bool valid = false;
@@ -508,8 +508,8 @@ bool ParseVids(const Record& p_record, std::vector<VidUnit>& p_units)
 			Take<uint16_t>(p_record.payload, pos);
 			unit.frames = Take<uint16_t>(p_record.payload, pos);
 			unit.dataSize = static_cast<int>(Take<uint32_t>(p_record.payload, pos));
-			unit.hotspotX = Take<uint16_t>(p_record.payload, pos);
-			unit.hotspotY = Take<uint16_t>(p_record.payload, pos);
+			unit.canvasWidth = Take<uint16_t>(p_record.payload, pos);
+			unit.canvasHeight = Take<uint16_t>(p_record.payload, pos);
 			unit.blob = pos;
 			if (pos + unit.dataSize > p_record.payload.size())
 				return false;
@@ -539,32 +539,18 @@ bool FrameList(const Record& p_record, const VidUnit& p_unit, std::vector<Frame>
 	return true;
 }
 
-uint32_t Rgb565ToBgr(const uint8_t* p_pixel)
-{
-	const uint16_t value = uint16_t(p_pixel[0]) | (uint16_t(p_pixel[1]) << 8);
-	const uint32_t r = (value >> 11) & 0x1f;
-	const uint32_t g = (value >> 5) & 0x3f;
-	const uint32_t b = value & 0x1f;
-	return ((r << 3) | (r >> 2)) | (((g << 2) | (g >> 4)) << 8) | (((b << 3) | (b >> 2)) << 16);
-}
-
 uint32_t PaletteArgb(const uint8_t* p_palette, int p_index)
 {
 	const uint8_t* rgb = p_palette + size_t(p_index) * 3;
 	return 0xff000000u | (uint32_t(rgb[0]) << 16) | (uint32_t(rgb[1]) << 8) | uint32_t(rgb[2]);
 }
 
-uint32_t BgrToArgb(uint32_t p_bgr)
+uint32_t Rgb555ToArgb(uint16_t p_value)
 {
-	return 0xff000000u | ((p_bgr & 0xff) << 16) | (p_bgr & 0xff00) | ((p_bgr >> 16) & 0xff);
-}
-
-uint32_t Rgb565ToArgb(uint16_t p_value)
-{
-	const uint32_t r = (p_value >> 11) & 0x1f;
-	const uint32_t g = (p_value >> 5) & 0x3f;
+	const uint32_t r = (p_value >> 10) & 0x1f;
+	const uint32_t g = (p_value >> 5) & 0x1f;
 	const uint32_t b = p_value & 0x1f;
-	return 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+	return 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
 }
 
 bool DecodeFrameAt(
@@ -793,37 +779,28 @@ bool DecodeFrameAt(
 	}
 	else if (mode == 6) {
 		const uint8_t* data = p_record.payload.data() + frame.data;
-		size_t frameSize = frame.size;
-		if (frameSize < 4)
+		width = p_unit.canvasWidth;
+		height = p_unit.canvasHeight;
+		if (width <= 0 || height <= 0 || width > p_unit.width || height > p_unit.height)
 			return false;
 		size_t pos = 2;
-		width = p_unit.width;
-		height = p_unit.height;
-		if (width <= 0 || height <= 0)
-			return false;
-		image.assign(size_t(width) * height, 0);
 		for (int y = 0; y < height; ++y) {
-			int x = 0;
-			while (x < width && pos < frameSize) {
+			int remaining = width;
+			while (remaining > 0) {
+				if (pos >= frame.size)
+					return false;
 				const uint8_t command = data[pos++];
 				const int count = command & 0x7f;
-				if (count == 0)
-					break;
-				if (command & 0x80) {
-					if (pos + 2 > frameSize)
-						break;
-					const uint16_t value = uint16_t(data[pos] | (data[pos + 1] << 8));
-					pos += 2;
-					for (int i = 0; i < count && x < width; ++i)
-						image[size_t(y) * width + x++] = Rgb565ToArgb(value);
+				const bool repeat = (command & 0x80) != 0;
+				const size_t bytes = 2 * (repeat ? 1 : count);
+				if (!count || count > remaining || bytes > frame.size - pos)
+					return false;
+				for (int i = 0; i < count; ++i) {
+					const size_t offset = pos + (repeat ? 0 : 2 * i);
+					image.push_back(Rgb555ToArgb(uint16_t(data[offset] | (data[offset + 1] << 8))));
 				}
-				else {
-					for (int i = 0; i < count && x < width && pos + 2 <= frameSize; ++i) {
-						const uint16_t value = uint16_t(data[pos] | (data[pos + 1] << 8));
-						pos += 2;
-						image[size_t(y) * width + x++] = Rgb565ToArgb(value);
-					}
-				}
+				pos += bytes;
+				remaining -= count;
 			}
 		}
 	}
@@ -3052,6 +3029,13 @@ bool GromadaPopulateMap(MAP_STEAM& p_map, const char* p_mapName)
 	}
 	p_map.m_w = float(mapWidth);
 	p_map.m_h = float(mapHeight);
+	p_map.m_shiftX1 = 0.0f;
+	p_map.m_shiftY1 = 0.0f;
+	p_map.m_shiftX2 = p_map.m_w;
+	p_map.m_shiftY2 = p_map.m_h;
+	p_map.m_gameplayMap = LevelNumberFromMap(g_mapCurrentName) > 0;
+	if (Graph)
+		static_cast<GRAPH_CORE*>(Graph)->ConfigureFrameForMap(p_map.m_w, p_map.m_h, p_map.m_gameplayMap);
 	p_map.m_shiftX = 0.0f;
 	p_map.m_shiftY = 0.0f;
 	p_map.m_noVid = int(vids.size()) + 1;
@@ -3082,8 +3066,8 @@ bool GromadaPopulateMap(MAP_STEAM& p_map, const char* p_mapName)
 			images,
 			vids[index].directions,
 			vids[index].anim & 0x3f,
-			vids[index].width,
-			vids[index].height,
+			vids[index].canvasWidth,
+			vids[index].canvasHeight,
 			lensData,
 			lensSize
 		);
@@ -3204,7 +3188,7 @@ bool GromadaPopulateMap(MAP_STEAM& p_map, const char* p_mapName)
 	return true;
 }
 
-int GromadaMapMain()
+int GromadaMapMain(const char* p_startMap)
 {
 	STRING name("");
 	auto* map = new MAP_STEAM(name, &Settings);
@@ -3217,7 +3201,11 @@ int GromadaMapMain()
 			map->m_player[i] = new PLAYER(i, i & 3);
 	}
 	const char* startMap = std::getenv("OPENGROMADA_GROMADA_START_MAP");
-	if (!GromadaPopulateMap(*map, startMap ? startMap : "maps\\levels\\01.map"))
+	if (!startMap || !*startMap)
+		startMap = p_startMap && *p_startMap ? p_startMap : GameDesc->m_defaultMap;
+	std::string path(startMap);
+	std::replace(path.begin(), path.end(), '/', '\\');
+	if (!GromadaPopulateMap(*map, path.c_str()))
 		return 1;
 	if (std::getenv("OPENGROMADA_GROMADA_ARTEFACT"))
 		GromadaGrantPlayerItem(28);
@@ -3771,7 +3759,7 @@ void GromadaMapPrepareInput(MAP_STEAM& p_map)
 	g_mapWorld->cameraX = player->x;
 	g_mapWorld->cameraY = player->y;
 	p_map.m_shiftFlag = 0;
-	p_map.SetShiftCoor(float(player->x), float(player->y - player->z), 0x10000000);
+	p_map.SetShiftCoor(float(player->x), float(player->y - player->z), 0);
 }
 
 int GromadaMapServiceTextCount()

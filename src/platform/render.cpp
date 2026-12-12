@@ -1,5 +1,6 @@
 #include "platform/render.h"
 
+#include "game/game_descriptor.h"
 #include "game/settings.h"
 #include "gfx/cp1251_font8.h"
 
@@ -232,6 +233,12 @@ static SDL_Texture* CreateTexture(int p_width, int p_height)
 	return texture;
 }
 
+static SDL_RendererLogicalPresentation FramePresentation()
+{
+	return GameDesc && GameDesc->m_id == GAME_KHON_HUNTER ? SDL_LOGICAL_PRESENTATION_LETTERBOX
+														  : SDL_LOGICAL_PRESENTATION_STRETCH;
+}
+
 static int ReplaceLogicalTargets(int p_width, int p_height)
 {
 	if (p_width <= 0 || p_height <= 0 || p_width > INT_MAX / (int) sizeof(*s_pixels) ||
@@ -250,10 +257,10 @@ static int ReplaceLogicalTargets(int p_width, int p_height)
 		SDL_OutOfMemory();
 		return 1;
 	}
-	if (!SDL_SetRenderLogicalPresentation(s_renderer, p_width, p_height, SDL_LOGICAL_PRESENTATION_STRETCH)) {
+	if (!SDL_SetRenderLogicalPresentation(s_renderer, p_width, p_height, FramePresentation())) {
 		const std::string error = CurrentRenderError();
 		if (s_texture) {
-			SDL_SetRenderLogicalPresentation(s_renderer, s_width, s_height, SDL_LOGICAL_PRESENTATION_STRETCH);
+			SDL_SetRenderLogicalPresentation(s_renderer, s_width, s_height, FramePresentation());
 		}
 		free(pixels);
 		SDL_DestroyTexture(texture);
@@ -695,7 +702,7 @@ int Platform_RenderHandleDeviceReset()
 		RenderFailure("Renderer reset target allocation failed");
 		return 1;
 	}
-	if (!SDL_SetRenderLogicalPresentation(s_renderer, s_width, s_height, SDL_LOGICAL_PRESENTATION_STRETCH)) {
+	if (!SDL_SetRenderLogicalPresentation(s_renderer, s_width, s_height, FramePresentation())) {
 		SDL_DestroyTexture(texture);
 		RenderFailure("Renderer reset logical presentation failed");
 		return 1;

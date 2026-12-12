@@ -229,10 +229,10 @@ public:
 	float GetViewYMax();
 	int Error(int p_type, const char* p_msg, int p_size) const;
 	void ResolveDisplaySize();
+	int ConfigureFrameForMap(float p_mapWidth, float p_mapHeight, int p_gameplay);
 
 private:
 	friend class MAP;
-	int ConfigureFrameForMap(float p_mapWidth, float p_mapHeight, int p_gameplay);
 	int ConfigureFrameForTerrain(int p_width, int p_height);
 	int ConfigureFrameSize(int p_width, int p_height, int p_mapSafeNative);
 	void ReleaseFrameBuffer();

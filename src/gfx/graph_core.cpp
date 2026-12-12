@@ -300,7 +300,7 @@ void GRAPH_CORE::ResolveDisplaySize()
 		m_nativeResolution != 0,
 		GameDesc->m_uiBaseHeight
 	);
-	if (m_renderWidth <= 0 && GameDesc->m_fixedFrameWidth > 0) {
+	if (GameDesc->m_fixedFrameWidth > 0 && (m_renderWidth <= 0 || GameDesc->m_id == GAME_KHON_HUNTER)) {
 		logical = {GameDesc->m_fixedFrameWidth, GameDesc->m_fixedFrameHeight};
 	}
 	m_width = (float) logical.m_width;
@@ -308,7 +308,7 @@ void GRAPH_CORE::ResolveDisplaySize()
 	m_uiScale = DISPLAY_MATH::ResolveUIScale(
 		logical.m_width,
 		logical.m_height,
-		m_uiScaleSetting,
+		GameDesc->m_id == GAME_KHON_HUNTER ? 1 : m_uiScaleSetting,
 		GameDesc->m_uiBaseWidth,
 		GameDesc->m_uiBaseHeight
 	);
@@ -317,6 +317,9 @@ void GRAPH_CORE::ResolveDisplaySize()
 
 int GRAPH_CORE::ConfigureFrameForMap(float p_mapWidth, float p_mapHeight, int p_gameplay)
 {
+	if (GameDesc->m_id == GAME_KHON_HUNTER) {
+		return 0;
+	}
 	DISPLAY_MATH::RESOLUTION target = DISPLAY_MATH::ResolveInternal(
 		m_outputWidth,
 		m_outputHeight,

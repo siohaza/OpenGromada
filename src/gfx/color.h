@@ -20,8 +20,8 @@ extern int RGB16_gShift;
 // Expands RGB16 by shifting, so maximum channels reach 0xf8 rather than 0xff.
 inline unsigned int ExpandRGB16(unsigned int p_value)
 {
-	return 0xff000000u | ((p_value & 0x1f) << 3) | ((p_value << (8 - RGB16_gShift)) & 0xff00) |
-		   ((p_value << (16 - RGB16_rShift)) & 0xff0000);
+	return 0xff000000u | ((p_value & 0x1f) << 3) | ((p_value & RGB16_gMask) << (8 - RGB16_gShift)) |
+		   ((p_value & RGB16_rMask) << (16 - RGB16_rShift));
 }
 
 class COLOR {

@@ -1252,7 +1252,7 @@ void LOGIC::mnog()
 					while (count < entry.m_var.m_extra) {
 						int argument = count + entry.m_var.m_type;
 						LOGICSTACK* item = &((LOGICSTACK*) m_stack.m_data)[argument];
-						if (!(item->m_type & 8)) {
+						if (!m_gromadaDialect && !(item->m_type & 8)) {
 							break;
 						}
 						if (item->m_type & 1) {

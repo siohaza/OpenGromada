@@ -23,9 +23,7 @@ COLOR COLOR::AlphaAdd(COLOR p_color, unsigned int p_alpha)
 // FUNCTION: ALIEN 0x416800
 COLOR::COLOR(const unsigned short* p_rgb16)
 {
-	unsigned int c = *p_rgb16;
-	m_value = ((c << (16 - RGB16_rShift)) & 0xffff0000) | ((c << (8 - RGB16_gShift)) & 0xff00) |
-			  (((c & 0x1f) | 0xffe00000) << 3);
+	m_value = ExpandRGB16(*p_rgb16);
 }
 
 COLOR::COLOR(const GAMMA& p_gamma, const COLOR& p_color)

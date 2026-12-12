@@ -260,7 +260,7 @@ static int DrawScaledUIFrame(
 	const int* p_palette
 )
 {
-	if (!p_graph->m_color || !p_graph->m_zbuffer || !p_palette || !(p_flags & 1)) {
+	if (!p_graph->m_color || !p_graph->m_zbuffer || ((p_flags & 8) && !p_palette) || !(p_flags & 1)) {
 		return 0;
 	}
 
@@ -1238,7 +1238,10 @@ int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 	alignas(int) unsigned char paletteBuf[1024];
 	int* palette;
 	EX_SPRITE_DATA* exData = p_sprite->m_exData;
-	if (p_sprite->DataArmy() < 4 && (!exData || (!exData->m_gamma.m_a && !exData->m_gamma.m_b))) {
+	if (!(m_pixelFlag16 & 8)) {
+		palette = nullptr;
+	}
+	else if (p_sprite->DataArmy() < 4 && (!exData || (!exData->m_gamma.m_a && !exData->m_gamma.m_b))) {
 		int armyOffset = (m_fontFlag & 4) ? ((p_sprite->m_flag >> 11) & 3) * PaletteSize() : 0;
 		palette = (int*) ((char*) m_unk0x48c + armyOffset);
 	}
@@ -1418,8 +1421,7 @@ int VID_SOFTWARE::Draw(SPRITE* p_sprite)
 					if (z >= zrow[xc + i]) {
 						zrow[xc + i] = (unsigned short) z;
 						unsigned int c = PackedRead<unsigned short>(src + 2 * (sourceOffset + i));
-						dst[xc + i] = 0xff000000 | ((c & 0x1f) << 3) | ((c << (8 - RGB16_gShift)) & 0xff00) |
-									  ((c << (16 - RGB16_rShift)) & 0xff0000);
+						dst[xc + i] = ExpandRGB16(c);
 					}
 				}
 			}

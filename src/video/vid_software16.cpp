@@ -48,10 +48,10 @@ void VID_SOFTWARE16::SetReColorForArmy(unsigned int p_color)
 	int destG = (p_color >> 8) & 0xff;
 	int destR = (p_color >> 16) & 0xff;
 	for (int i = 0; i < palSize / 2; ++i) {
-		unsigned short packed = pristine[i];
-		int b = (packed & 0x1f) << 3;
-		int g = ((packed << (8 - RGB16_gShift)) & 0xff00) >> 8;
-		int r = ((packed << (16 - RGB16_rShift)) & 0xff0000) >> 16;
+		const unsigned int color = ExpandRGB16(pristine[i]);
+		int b = color & 0xff;
+		int g = (color >> 8) & 0xff;
+		int r = (color >> 16) & 0xff;
 		float key = (float) r * (1.0f / 148.0f);
 		if (r <= 0x14 || g > (int) (key * 80.0f) || abs(r - b) > (int) (key * 30.0f)) {
 			continue;
@@ -147,6 +147,9 @@ int VID_SOFTWARE16::Draw(SPRITE* p_sprite)
 {
 	if (PropHide()) {
 		return 0;
+	}
+	if (p_sprite->m_uiScale && !(m_pixelFlag16 & 8) && p_sprite->UIDrawScale() != 1.0f) {
+		return VID_SOFTWARE::Draw(p_sprite);
 	}
 	return DrawFrame(
 		p_sprite->m_noCadr,

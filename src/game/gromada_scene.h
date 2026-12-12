@@ -9,7 +9,7 @@ int GromadaSceneRun();
 class MAP_STEAM;
 bool GromadaPopulateMap(MAP_STEAM& p_map, const char* p_mapName);
 int GromadaMapRun(MAP_STEAM& p_map, int p_frames);
-int GromadaMapMain();
+int GromadaMapMain(const char* p_startMap);
 void GromadaMapPrepareInput(MAP_STEAM& p_map);
 void GromadaMapDrawOverlay(MAP_STEAM& p_map);
 bool GromadaMapServiceActive();
