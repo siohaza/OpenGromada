@@ -493,11 +493,14 @@ void MAP::ControlShiftCoor()
 		return;
 	}
 
-	SetShiftCoor(
-		(int) (g_shiftSpeedX * (float) (CurrentTime - PrevCurrentTime)) + 0.5f * Graph->m_width + m_shiftX,
-		(int) (g_shiftSpeedY * (float) (CurrentTime - PrevCurrentTime)) + 0.5f * Graph->m_height + m_shiftY,
-		0
-	);
+	const float elapsed = (float) (CurrentTime - PrevCurrentTime);
+	float dx = g_shiftSpeedX * elapsed;
+	float dy = g_shiftSpeedY * elapsed;
+	if (GameDesc->m_id != GAME_LOCOLAND) {
+		dx = (int) dx;
+		dy = (int) dy;
+	}
+	SetShiftCoor(dx + 0.5f * Graph->m_width + m_shiftX, dy + 0.5f * Graph->m_height + m_shiftY, 0);
 }
 
 // FUNCTION: ALIEN 0x40e600
@@ -2137,12 +2140,11 @@ VID** MAP::ExecFunc(int p_cmd)
 				PushInt(0);
 				return 0;
 			case 68: // act_changecoor
-				sprite->m_x = (float) var1;
-				sprite->m_y = (float) var2;
+				sprite->ChangeCoor((float) var1, (float) var2, sprite->m_z);
 				PushInt(0);
 				return 0;
 			case 69: // act_changecoor_z
-				sprite->m_z = (float) var1;
+				sprite->ChangeZ((float) var1);
 				PushInt(0);
 				return 0;
 			case 74: { // act_repair
@@ -2398,7 +2400,7 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 104: // script: NVidUnderCursor()
-		m_logic.PushInt(m_menu.NVidUnderCursor());
+		m_logic.PushInt(!khonHunter || (m_menu.m_state & 1) ? m_menu.NVidUnderCursor() : 0);
 		return 0;
 	case 105: // script: NDirUnderCursor()
 		m_logic.PushInt((int) m_menu.NDirUnderCursor());
@@ -2525,7 +2527,12 @@ VID** MAP::ExecFunc(int p_cmd)
 		return 0;
 	}
 	case 108: { // script: SpriteUnderCursor()
-		m_logic.PushObject((m_menu.m_state & 1) ? m_menu.m_underCursor : nullptr);
+		if (khonHunter) {
+			m_logic.PushInt(m_menu.NVidUnderCursor());
+		}
+		else {
+			m_logic.PushObject((m_menu.m_state & 1) ? m_menu.m_underCursor : nullptr);
+		}
 		return 0;
 	}
 	case 109: // script: WorldX() - cursor position in world coordinates

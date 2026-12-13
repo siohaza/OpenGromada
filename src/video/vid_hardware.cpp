@@ -363,8 +363,7 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 			return;
 		}
 		struct KHON_FRAME {
-			short m_offsetX;
-			short m_offsetY;
+			unsigned int m_dataOffset;
 			short m_texture;
 			short m_width;
 			short m_height;
@@ -501,8 +500,8 @@ void VID_HARDWARE::Load(RESOURCE* p_res)
 			VID_TEXCOOR& child = m_unk0x484[f];
 			const int surface = frame.m_texture >= 0 && frame.m_texture < surfaceCount ? frame.m_texture : 0;
 			child.m_texture = surface * (hasDepth ? 2 : 1);
-			child.m_offsetX = frame.m_offsetX;
-			child.m_offsetY = frame.m_offsetY;
+			child.m_offsetX = (m_unk0x2f6 - frame.m_width) / 2;
+			child.m_offsetY = (m_messageLineHeight - frame.m_height) / 2;
 			child.m_w = frame.m_width;
 			child.m_h = frame.m_height;
 			TEXTURE* texture = m_unk0x48c[child.m_texture];

@@ -22,14 +22,25 @@ CONSTS::CONSTS(RESOURCE* p_res)
 		}
 		return;
 	}
-	res->Read(&m_unk0x00, 4);
-	res->Read(&m_unk0x04, 4);
-	res->Read(&m_unk0x08, 4);
-	res->Read(&m_unk0x0c, 4);
+	auto readScaled = [res](float& target, float scale) {
+		if (GameDesc && GameDesc->m_id == GAME_LOCOLAND) {
+			int value = 0;
+			res->ReadWords(&value, 4);
+			target = (float) value;
+		}
+		else {
+			res->Read(&target, 4);
+		}
+		target *= scale;
+	};
+	readScaled(m_unk0x00, 0.001f);
+	readScaled(m_unk0x04, 0.001f);
+	readScaled(m_unk0x08, 0.000001f);
+	readScaled(m_unk0x0c, 0.000001f);
 	res->Read(&m_repairByRepairHp, 4);
 	res->Read(&m_addAmmo, 4);
-	res->Read(&m_unk0x18, 4);
-	res->Read(&m_unk0x1c, 4);
+	readScaled(m_unk0x18, 0.001f);
+	readScaled(m_unk0x1c, 0.001f);
 	res->Read(&m_unk0x20, 4);
 	res->Read(&m_unk0x24, 4);
 	res->Read(&ignored, 4);
@@ -46,20 +57,6 @@ CONSTS::CONSTS(RESOURCE* p_res)
 	res->Read(&m_unk0x54, 4);
 	res->Read(&m_unk0x58, 4);
 	res->Read(&m_unk0x5c, 4);
-	res->Read(&m_minMoveSpeed, 4);
+	readScaled(m_minMoveSpeed, 0.001f);
 	res->Read(&m_unk0x64, 4);
-	float walk = m_unk0x00;
-	m_unk0x00 = walk * 0.001f;
-	float run = m_unk0x04;
-	m_unk0x04 = run * 0.001f;
-	float acc = m_unk0x08;
-	m_unk0x08 = acc * 0.000001f;
-	float dec = m_unk0x0c;
-	m_unk0x0c = dec * 0.000001f;
-	float v1c = m_unk0x1c;
-	m_unk0x1c = v1c * 0.001f;
-	float v18 = m_unk0x18;
-	m_unk0x18 = v18 * 0.001f;
-	float v60 = m_minMoveSpeed;
-	m_minMoveSpeed = v60 * 0.001f;
 }
